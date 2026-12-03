@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, ForeignKey, Text, Date, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, ForeignKey, Text, Date, UniqueConstraint, Index
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from backend.database import Base
@@ -1009,6 +1009,44 @@ class WNBADailyPickGrade(Base):
     # Pattern-level miss taxonomy (see DailyPickGrade.miss_reason).
     miss_reason = Column(String(40), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
+
+
+class PropRecommendationOutcome(Base):
+    """Internal, dated record of every confidence-banded prop recommendation."""
+    __tablename__ = "prop_recommendation_outcomes"
+    __table_args__ = (
+        UniqueConstraint(
+            "league", "slate_date", "player_key", "stat",
+            name="uq_prop_outcome_slate_player_stat",
+        ),
+        Index(
+            "ix_prop_outcome_report",
+            "league", "slate_date", "confidence", "stat",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    league = Column(String(10), nullable=False, index=True)
+    slate_date = Column(Date, nullable=False, index=True)
+    player = Column(String(100), nullable=False)
+    player_key = Column(String(120), nullable=False)
+    team = Column(String(20))
+    opponent = Column(String(20))
+    stat = Column(String(20), nullable=False)
+    direction = Column(String(10), nullable=False)
+    confidence = Column(String(20), nullable=False, default="UNKNOWN")
+    book_line = Column(Float, nullable=False)
+    selected_odds = Column(Float)
+    projected_value = Column(Float)
+    hit_rate_at_pick = Column(Float)
+    cv_at_pick = Column(Float)
+    edge_at_pick = Column(Float)
+    composite_score = Column(Float)
+    captured_at = Column(DateTime(timezone=True), nullable=False)
+    result_status = Column(String(24), nullable=False, default="pending")
+    actual_value = Column(Float)
+    hit = Column(Boolean)
+    graded_at = Column(DateTime(timezone=True))
 
 
 class ModelGapNote(Base):

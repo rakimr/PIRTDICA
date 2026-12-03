@@ -23,6 +23,7 @@ engine = create_runtime_engine(SYNC_URL)
 Session = sessionmaker(bind=engine)
 
 SQLITE_DB = "dfs_nba.db"
+OUTCOME_ARCHIVE_FAILED = False
 
 CSV_TABLE_MAP = {
     "dfs_players.csv": "dfs_players_live",
@@ -158,6 +159,7 @@ def _delete_rows_being_replaced(conn, pg_table, df):
 
 
 def sync_csv(csv_path, pg_table):
+    global OUTCOME_ARCHIVE_FAILED
     if not os.path.exists(csv_path):
         print(f"  SKIP: {csv_path} not found")
         return 0
@@ -202,6 +204,25 @@ def sync_csv(csv_path, pg_table):
 
         count = len(df_filtered)
         print(f"  OK: {csv_path} -> {pg_table} ({count} rows)")
+        if pg_table in {
+            "prop_recommendations_live",
+            "wnba_prop_recommendations_live",
+        }:
+            league = "nba" if pg_table == "prop_recommendations_live" else "wnba"
+            try:
+                from utils.prop_outcome_tracking import archive_recommendations
+                archive_recommendations(
+                    df_filtered,
+                    league,
+                    engine,
+                    db_path=SQLITE_DB,
+                )
+            except Exception as archive_error:
+                OUTCOME_ARCHIVE_FAILED = True
+                print(
+                    f"  ERROR: {league.upper()} recommendation outcome archive failed: "
+                    f"{archive_error}"
+                )
         return count
     except Exception as e:
         print(f"  ERROR syncing {csv_path}: {e}")
@@ -414,6 +435,13 @@ def main():
     print(f"\n{'=' * 50}")
     print(f"Sync Complete: {total_rows} total rows synced")
     print("=" * 50)
+    if OUTCOME_ARCHIVE_FAILED:
+        print(
+            "ERROR: Live data synced, but at least one recommendation outcome "
+            "archive failed. The next pipeline run will retry."
+        )
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

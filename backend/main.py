@@ -942,10 +942,10 @@ def _render_wnba_trends(request: Request, user, db: Session):
         })
 
     chart_files = [
-        "static/images/wnba_value_chart.png",
-        "static/images/wnba_upside_chart.png",
-        "static/images/wnba_dvp_heatmap.png",
-        "static/images/wnba_dvp_position_heatmap.png",
+        os.path.join(STATIC_DIR, "images", "wnba_value_chart.png"),
+        os.path.join(STATIC_DIR, "images", "wnba_upside_chart.png"),
+        os.path.join(STATIC_DIR, "images", "wnba_dvp_heatmap.png"),
+        os.path.join(STATIC_DIR, "images", "wnba_dvp_position_heatmap.png"),
     ]
     mtimes = [_os.path.getmtime(f) for f in chart_files if _os.path.exists(f)]
     charts_last_updated, charts_stale = None, True
@@ -2299,13 +2299,13 @@ async def trends(request: Request, db: Session = Depends(get_db)):
     
     import os
     from datetime import datetime
-    ref_chart_exists = os.path.exists("static/images/ref_foul_chart.png")
+    ref_chart_exists = os.path.exists(os.path.join(STATIC_DIR, "images", "ref_foul_chart.png"))
 
     chart_files = [
-        "static/images/value_chart.png",
-        "static/images/upside_chart.png",
-        "static/images/dvp_heatmap.png",
-        "static/images/ref_foul_chart.png",
+        os.path.join(STATIC_DIR, "images", "value_chart.png"),
+        os.path.join(STATIC_DIR, "images", "upside_chart.png"),
+        os.path.join(STATIC_DIR, "images", "dvp_heatmap.png"),
+        os.path.join(STATIC_DIR, "images", "ref_foul_chart.png"),
     ]
     chart_mtimes = [os.path.getmtime(f) for f in chart_files if os.path.exists(f)]
     charts_last_updated = None
