@@ -505,7 +505,9 @@ def get_player_headshots(league="nba"):
                 if time.monotonic() < _player_headshot_cache_expiry.get(league, 0):
                     return cached
 
-        headshots = {}
+        current_roster_headshots = {}
+        legacy_headshots = {}
+        static_fallback_headshots = {}
         if league == "nba":
             name_aliases = {
                 "Luka Doncic": "doncilu01",
@@ -520,7 +522,17 @@ def get_player_headshots(league="nba"):
             for name, bbref_id in name_aliases.items():
                 url = f"https://www.basketball-reference.com/req/202106291/images/headshots/{bbref_id}.jpg"
                 for key in _headshot_name_keys(name):
-                    headshots[key] = url
+                    static_fallback_headshots[key] = url
+
+            # Current ESPN roster IDs must beat the older, sometimes opaque
+            # portraits stored in player_headshots_live.
+            try:
+                for original_name, url in data_access.get_current_nba_roster_headshots():
+                    for key in _headshot_name_keys(original_name):
+                        current_roster_headshots[key] = url
+            except Exception as exc:
+                print(f"[headshots] Could not load current roster cutouts: {exc}")
+
         try:
             rows = data_access.get_player_headshots(league)
             for row in rows:
@@ -528,17 +540,16 @@ def get_player_headshots(league="nba"):
                 if not url:
                     continue
                 for key in _headshot_name_keys(original_name):
-                    headshots[key] = url
+                    legacy_headshots[key] = url
         except Exception as exc:
             print(f"[headshots] Could not load {league} headshots: {exc}")
 
-        if league == "nba":
-            try:
-                for original_name, url in data_access.get_current_nba_roster_headshots():
-                    for key in _headshot_name_keys(original_name):
-                        headshots[key] = url
-            except Exception as exc:
-                print(f"[headshots] Could not load current roster cutouts: {exc}")
+        from utils.player_headshot_map import merge_headshot_maps
+        headshots = merge_headshot_maps(
+            current_roster_headshots,
+            legacy_headshots,
+            static_fallback_headshots,
+        )
 
         with _player_headshot_cache_lock:
             # Keep existing aliases if another request populated the cache

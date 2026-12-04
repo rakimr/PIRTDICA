@@ -377,7 +377,7 @@ function updateDisplay() {
             el.innerHTML = `
                 <span class="slot-label">${slot.pos}</span>
                 <div class="slot-filled" style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;">
-                    ${player.headshot ? `<img class="player-headshot" src="${player.headshot}" alt="" aria-hidden="true" loading="lazy" onerror="this.style.display='none'">` : ''}
+                    ${window.playerAvatarMarkup(player.name, player.headshot, 'sm')}
                     <span class="slot-player-name">${player.name}</span>
                     <span class="slot-player-info">
                         ${player.injury ? '<span class="injury-tag tag-' + player.injury.toLowerCase() + '">' + player.injury + '</span>' : ''}

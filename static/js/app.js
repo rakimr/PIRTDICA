@@ -142,35 +142,33 @@ function playerHeadshotInitials(name) {
         .join('').toUpperCase() || '?';
 }
 
+function escapePlayerMarkup(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function(char) {
+        return {
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[char];
+    });
+}
+
+window.playerAvatarMarkup = function(playerName, headshotUrl, size) {
+    const allowedSize = ['sm', 'md', 'lg'].includes(size) ? size : 'sm';
+    const imageUrl = escapePlayerMarkup(headshotUrl);
+    const fallbackClass = imageUrl ? '' : ' is-fallback';
+    const image = imageUrl
+        ? `<img class="player-headshot" src="${imageUrl}" alt="" aria-hidden="true" loading="lazy" decoding="async" onerror="this.parentElement.classList.add('is-fallback')">`
+        : '';
+    return `<span class="player-avatar player-avatar-${allowedSize}${fallbackClass}" aria-hidden="true"><span class="player-headshot-fallback">${escapePlayerMarkup(playerHeadshotInitials(playerName))}</span>${image}</span>`;
+};
+
 window.renderPlayerIdentity = function(container, playerName, headshotUrl, size) {
     if (!container) return;
     const safeName = String(playerName || '');
     const wrapper = document.createElement('span');
     const allowedSize = ['sm', 'md', 'lg'].includes(size) ? size : 'sm';
     wrapper.className = `player-identity player-identity-${allowedSize}`;
-
-    const avatar = document.createElement('span');
-    avatar.className = 'player-avatar';
-    avatar.setAttribute('aria-hidden', 'true');
-
-    const fallback = document.createElement('span');
-    fallback.className = 'player-headshot-fallback';
-    fallback.textContent = playerHeadshotInitials(safeName);
-    avatar.appendChild(fallback);
-
-    if (headshotUrl) {
-        const image = document.createElement('img');
-        image.className = 'player-headshot';
-        image.src = headshotUrl;
-        image.alt = '';
-        image.setAttribute('aria-hidden', 'true');
-        image.loading = 'lazy';
-        image.decoding = 'async';
-        image.onerror = function() { avatar.classList.add('is-fallback'); };
-        avatar.appendChild(image);
-    } else {
-        avatar.classList.add('is-fallback');
-    }
+    const avatarHolder = document.createElement('span');
+    avatarHolder.innerHTML = window.playerAvatarMarkup(safeName, headshotUrl, allowedSize);
+    const avatar = avatarHolder.firstElementChild;
     wrapper.appendChild(avatar);
 
     const label = document.createElement('span');
@@ -440,16 +438,7 @@ function trackPageView() {
 
     function playerRow(p){
         var playerName = String(p.name || '');
-        var avatar = '<span class="player-avatar' +
-            (p.headshot_url ? '' : ' is-fallback') + '" aria-hidden="true">' +
-            '<span class="player-headshot-fallback">' +
-            esc(playerHeadshotInitials(playerName)) + '</span>';
-        if (p.headshot_url) {
-            avatar += `<img class="player-headshot" src="${esc(p.headshot_url)}" ` +
-                `alt="" aria-hidden="true" loading="lazy" decoding="async" ` +
-                `onerror="this.parentElement.classList.add('is-fallback')">`;
-        }
-        avatar += '</span>';
+        var avatar = window.playerAvatarMarkup(playerName, p.headshot_url, 'sm');
         var identity = '<span class="player-identity player-identity-sm">' +
             avatar + '<span class="player-identity-name">' + esc(playerName) +
             '</span></span>';
