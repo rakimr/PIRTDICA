@@ -15,11 +15,10 @@
     <meta name="twitter:image" content="{{ trusted_base_url(request) }}/static/images/pirtdica_logo.png?v={{ brand_asset_version }}">
     <link rel="icon" type="image/png" href="/static/favicon.png?v={{ brand_asset_version }}">
     <link rel="stylesheet" href="/static/css/style.css?v={{ style_css_version }}">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Marvel:ital,wght@0,400;0,700;1,400;1,700&family=Righteous&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
 </head>
 <body data-league="{{ league|default('nba') }}">
+    <a class="skip-link" href="#main">Skip to main content</a>
     <div class="league-transition" id="leagueTransition" aria-hidden="true">
         <div class="league-transition-inner">
             <span class="navigation-loader-mark" aria-hidden="true">
@@ -46,11 +45,11 @@
     </script>
     <nav class="navbar">
         <div class="nav-container">
-            <a href="/" class="logo"><img src="/static/images/pirtdica_logo.png?v={{ brand_asset_version }}" alt="PIRTDICA" class="logo-icon" width="38" height="38">PIRTDICA</a>
-            <button class="hamburger" onclick="document.querySelector('.nav-links').classList.toggle('open')" aria-label="Menu">
+            <a href="/" class="logo"><img src="/static/images/pirtdica_logo.png?v={{ brand_asset_version }}" alt="" class="logo-icon" width="38" height="38">PIRTDICA</a>
+            <button type="button" class="hamburger" onclick="this.setAttribute('aria-expanded', document.querySelector('.nav-links').classList.toggle('open'))" aria-label="Menu" aria-expanded="false" aria-controls="primaryNavLinks">
                 <span></span><span></span><span></span>
             </button>
-            <div class="nav-links">
+            <div class="nav-links" id="primaryNavLinks">
                 <div class="league-toggle" id="leagueToggle" role="group" aria-label="Switch league">
                     <span class="league-toggle-thumb" aria-hidden="true"></span>
                     <button type="button" class="league-opt" data-league="nba" onclick="switchLeague('nba')">NBA</button>
@@ -95,13 +94,13 @@
                     </div>
                 {% else %}
                     <a href="/login">Login</a>
-                    <a href="/register" class="btn-register">Start Winning</a>
+                    <a href="/register" class="btn-register">Sign Up</a>
                 {% endif %}
             </div>
         </div>
     </nav>
     
-    <main class="container">
+    <main class="container" id="main" tabindex="-1">
         {% block content %}{% endblock %}
     </main>
     
@@ -111,20 +110,27 @@
             <li><a href="https://instagram.com/pirtdicaco" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16a4 4 0 110-8 4 4 0 010 8zm6.406-11.845a1.44 1.44 0 100 2.881 1.44 1.44 0 000-2.881z"/></svg>@pirtdicaco</a></li>
             <li><a href="mailto:pirtdicaco@gmail.com"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>pirtdicaco@gmail.com</a></li>
         </ul>
-        <div class="footer-legal">
+        <nav class="footer-legal" aria-label="Legal">
+            <a href="/terms">Terms</a>
+            <a href="/privacy">Privacy</a>
+            <a href="/cookies">Cookie Policy</a>
             <a href="/cookie-settings">Cookie Settings</a>
-        </div>
+            <a href="/refunds">Refunds</a>
+            <a href="/accessibility">Accessibility</a>
+        </nav>
+        <p class="footer-disclaimer">For information and entertainment only. Not betting advice; no result is guaranteed. {{ legal.minimum_age }}+ only. Gambling problem? Call {{ legal.gambling_help_national }} (NY: {{ legal.gambling_help_new_york }}). Not affiliated with the NBA, WNBA, or any sportsbook. Team names and logos belong to their owners.</p>
+        <p class="footer-business">&copy; 2026 {{ legal.legal_name }} &middot; {{ legal.business_location }} &middot; <a href="mailto:{{ legal.contact_email }}">{{ legal.contact_email }}</a></p>
     </footer>
     
-    <div id="cookieBanner" class="cookie-banner" style="display:none;">
+    <div id="cookieBanner" class="cookie-banner" style="display:none;" role="region" aria-label="Cookie choices">
         <div class="cookie-banner-content">
             <div class="cookie-banner-text">
-                <strong>Cookie Settings</strong>
-                <p>We use cookies to track page views and improve your experience. You can manage your preferences anytime in <a href="/cookie-settings">Cookie Settings</a>.</p>
+                <strong>Your cookie choices</strong>
+                <p>We use essential cookies to keep you signed in. With your permission, we also use our own analytics cookie to count page views (no advertising or cross-site tracking). Read our <a href="/cookies">Cookie Policy</a> or change your choice anytime in <a href="/cookie-settings">Cookie Settings</a>.</p>
             </div>
             <div class="cookie-banner-actions">
-                <button class="btn btn-secondary cookie-btn" onclick="handleCookieConsent(false)">Decline</button>
-                <button class="btn btn-primary cookie-btn" onclick="handleCookieConsent(true)">Accept</button>
+                <button type="button" class="btn btn-secondary cookie-btn" onclick="handleCookieConsent(false)">Decline analytics</button>
+                <button type="button" class="btn btn-primary cookie-btn" onclick="handleCookieConsent(true)">Accept analytics</button>
             </div>
         </div>
     </div>
@@ -211,17 +217,20 @@
             var overlay = document.createElement('div');
             overlay.className = 'subscribe-modal-overlay';
             overlay.id = 'subscribeModal';
+            overlay.setAttribute('role', 'dialog');
+            overlay.setAttribute('aria-modal', 'true');
+            overlay.setAttribute('aria-label', 'Choose a plan');
             overlay.innerHTML = '<div class="subscribe-modal subscribe-modal-wide">'
-                + '<button class="subscribe-modal-close" onclick="document.getElementById(\'subscribeModal\').remove()">&times;</button>'
+                + '<button type="button" class="subscribe-modal-close" aria-label="Close" onclick="document.getElementById(\'subscribeModal\').remove()">&times;</button>'
                 + '<h2 style="text-align:center;font-family:Righteous,cursive;margin-bottom:0.25rem;">Unlock PIRTDICA</h2>'
                 + '<p style="text-align:center;color:#6b7280;margin-bottom:0.4rem;">Choose the plan that fits your game.</p>'
                 + '<div class="pricing-grid">'
                 + '<div class="pricing-card">'
-                +   '<div class="pricing-card-header"><h3>PIRTDICA Picks</h3><p class="pricing-tagline">Daily prop analysis &amp; betting edges</p></div>'
+                +   '<div class="pricing-card-header"><h3>PIRTDICA Picks</h3><p class="pricing-tagline">Daily player prop research</p></div>'
                 +   '<div class="pricing-card-features">'
                 +     '<div class="pricing-feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="20 6 9 17 4 12"/></svg><span>HIGH Confidence prop picks</span></div>'
                 +     '<div class="pricing-feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="20 6 9 17 4 12"/></svg><span>Matchup &amp; archetype analysis</span></div>'
-                +     '<div class="pricing-feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="20 6 9 17 4 12"/></svg><span>Composite scoring &amp; edges</span></div>'
+                +     '<div class="pricing-feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="20 6 9 17 4 12"/></svg><span>Composite scoring &amp; projection-vs-line edges</span></div>'
                 +   '</div>'
                 +   '<div class="pricing-card-price"><span class="pricing-amount">$9</span><span class="pricing-interval">/week</span></div>'
                 +   '<a href="/subscribe?plan=picks" class="btn btn-primary pricing-btn">Subscribe</a>'
@@ -244,10 +253,11 @@
                 +     '<div class="pricing-feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="20 6 9 17 4 12"/></svg><span>All Stat Pack &amp; Chart Gallery</span></div>'
                 +     '<div class="pricing-feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="20 6 9 17 4 12"/></svg><span>Complete analytics suite</span></div>'
                 +   '</div>'
-                +   '<div class="pricing-card-price"><div class="pricing-savings"><span class="pricing-original">$100</span><span class="pricing-discount">40% OFF</span></div><span class="pricing-amount">$60</span><span class="pricing-interval">/month</span></div>'
+                +   '<div class="pricing-card-price"><span class="pricing-amount">$60</span><span class="pricing-interval">/month</span><p class="pricing-compare">Picks + Stat Pack separately cost $25/week</p></div>'
                 +   '<a href="/subscribe?plan=bundle" class="btn btn-primary pricing-btn">Subscribe</a>'
                 + '</div>'
                 + '</div>'
+                + '<p class="pricing-terms">Subscriptions renew automatically at the price shown until you cancel. Cancel anytime from the Billing page; access lasts until the end of the paid period. All charges are final and non-refundable. See our <a href="/terms#subscriptions">Terms</a> and <a href="/refunds">Refund Policy</a>.</p>'
                 + '<button class="modal-dismiss" onclick="document.getElementById(\'subscribeModal\').remove()">Maybe later</button>'
                 + '</div>';
             document.body.appendChild(overlay);

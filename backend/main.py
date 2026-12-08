@@ -299,6 +299,25 @@ async def startup_event():
     except Exception as e:
         print(f"[STARTUP] wnba_daily_articles official-call migration skipped: {e}")
 
+    # Every public table on Supabase keeps row-level security on, so the
+    # public API roles cannot read sign-up consent records.
+    try:
+        from sqlalchemy import text as sa_text
+        from backend.database import engine as _eng
+        if _eng.dialect.name == "postgresql":
+            with _eng.begin() as conn:
+                conn.execute(sa_text(
+                    "ALTER TABLE IF EXISTS public.terms_acceptances ENABLE ROW LEVEL SECURITY"))
+    except Exception as e:
+        print(f"[STARTUP] terms_acceptances RLS step skipped: {e}")
+
+    try:
+        from backend.database import SessionLocal as _SessionLocal
+        from backend.privacy import maybe_run_analytics_maintenance
+        maybe_run_analytics_maintenance(_SessionLocal, force=True)
+    except Exception as e:
+        print(f"[STARTUP] analytics retention skipped: {e}")
+
     thread = threading.Thread(target=auto_generate_house_lineup, daemon=True)
     thread.start()
 
@@ -616,6 +635,8 @@ from utils.paywall_media import paywall_media_version
 from utils.archetype_fallback import fallback_info
 templates.env.globals["paywall_media_version"] = paywall_media_version
 templates.env.globals["archetype_fallback_info"] = fallback_info()
+from backend import legal as _legal
+templates.env.globals["legal"] = _legal.template_context()
 
 @app.get("/chart-screenshot/{chart_type}/{target}")
 async def chart_screenshot_route(request: Request, chart_type: str, target: str):
@@ -2012,10 +2033,23 @@ async def register(
     username: str = Form(...),
     email: str = Form(...),
     password: str = Form(...),
+    age_confirm: str = Form(""),
+    accept_terms: str = Form(""),
     db: Session = Depends(get_db)
 ):
     from backend.profanity_filter import check_username
     from backend.security import password_problem, request_is_https
+    from backend.legal import MINIMUM_AGE, TERMS_VERSION
+    # Both boxes are required server-side too, so the consent record can
+    # never be skipped by a client that ignores the HTML `required` flag.
+    if age_confirm != "yes" or accept_terms != "yes":
+        return templates.TemplateResponse("register.html", {
+            "request": request,
+            "error": (f"To create an account, please confirm you are {MINIMUM_AGE} or older "
+                      "and agree to the Terms & Conditions and Privacy Policy."),
+            "form_username": username,
+            "form_email": email,
+        })
     is_valid, filter_reason = check_username(username)
     if not is_valid:
         return templates.TemplateResponse("register.html", {
@@ -2066,6 +2100,17 @@ async def register(
             "request": request,
             "error": "Username or email already exists"
         })
+
+    try:
+        db.add(models.TermsAcceptance(
+            user_id=user.id,
+            terms_version=TERMS_VERSION,
+            age_confirmed=True,
+        ))
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        print(f"[Register] Failed to record terms acceptance for user {user.id}: {e}")
 
     try:
         db.add(models.CurrencyTransaction(
@@ -5541,35 +5586,89 @@ async def track_page_view(request: Request, db: Session = Depends(get_db)):
     ).first()
     if not consent_record:
         return JSONResponse({"status": "skipped", "reason": "no_consent"})
-    user = get_current_user(request, db)
+    from backend.privacy import (device_type_from_user_agent, global_privacy_control_enabled,
+                                 maybe_run_analytics_maintenance, referrer_domain)
+    if global_privacy_control_enabled(request):
+        return JSONResponse({"status": "skipped", "reason": "global_privacy_control"})
     try:
         body = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid request")
-    path = body.get("path", "")[:500]
-    referrer = body.get("referrer", "")[:1000] or None
-    ua = request.headers.get("user-agent", "")[:1000]
-    forwarded = request.headers.get("x-forwarded-for", request.client.host if request.client else "")
-    ip_hash = hashlib.sha256(forwarded.encode()).hexdigest()[:16] if forwarded else None
-    ua_lower = ua.lower()
-    if "mobile" in ua_lower or "android" in ua_lower or "iphone" in ua_lower:
-        device_type = "mobile"
-    elif "tablet" in ua_lower or "ipad" in ua_lower:
-        device_type = "tablet"
-    else:
-        device_type = "desktop"
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid request")
+    # Only what the Privacy Policy lists: page path (no query string), the
+    # referring site's domain, device type, and the random consent ID. No IP
+    # address, user-agent string, or account ID is stored.
+    path = str(body.get("path") or "").split("?", 1)[0].split("#", 1)[0][:500]
     pv = models.PageView(
         path=path,
-        referrer=referrer,
-        user_agent=ua,
-        ip_hash=ip_hash,
-        user_id=user.id if user else None,
-        session_id=request.cookies.get("consent_id"),
-        device_type=device_type,
+        referrer=referrer_domain(body.get("referrer")),
+        session_id=consent_id,
+        device_type=device_type_from_user_agent(request.headers.get("user-agent", "")),
     )
     db.add(pv)
     db.commit()
+    from backend.database import SessionLocal as _SessionLocal
+    maybe_run_analytics_maintenance(_SessionLocal)
     return JSONResponse({"status": "ok"})
+
+
+_LEGAL_PAGES = {
+    "terms": ("legal/terms.html", "Terms & Conditions"),
+    "privacy": ("legal/privacy.html", "Privacy Policy"),
+    "cookies": ("legal/cookies.html", "Cookie Policy"),
+    "refunds": ("legal/refunds.html", "Refund & Cancellation Policy"),
+    "accessibility": ("legal/accessibility.html", "Accessibility Statement"),
+}
+
+
+def _legal_plan_rows():
+    from backend.stripe_billing import PLANS
+    return [
+        {
+            "name": plan["name"],
+            "price": f"${plan['amount'] / 100:,.2f}",
+            "interval": plan["interval"],
+            "description": plan["description"],
+        }
+        for plan in PLANS.values()
+    ]
+
+
+def _render_legal_page(request: Request, db: Session, key: str):
+    template_name, title = _LEGAL_PAGES[key]
+    return templates.TemplateResponse(template_name, {
+        "request": request,
+        "user": get_current_user(request, db),
+        "page_title": title,
+        "active": key,
+        "plans": _legal_plan_rows(),
+    })
+
+
+@app.get("/terms")
+async def terms_page(request: Request, db: Session = Depends(get_db)):
+    return _render_legal_page(request, db, "terms")
+
+
+@app.get("/privacy")
+async def privacy_page(request: Request, db: Session = Depends(get_db)):
+    return _render_legal_page(request, db, "privacy")
+
+
+@app.get("/cookies")
+async def cookie_policy_page(request: Request, db: Session = Depends(get_db)):
+    return _render_legal_page(request, db, "cookies")
+
+
+@app.get("/refunds")
+async def refunds_page(request: Request, db: Session = Depends(get_db)):
+    return _render_legal_page(request, db, "refunds")
+
+
+@app.get("/accessibility")
+async def accessibility_page(request: Request, db: Session = Depends(get_db)):
+    return _render_legal_page(request, db, "accessibility")
 
 
 @app.get("/cookie-settings")

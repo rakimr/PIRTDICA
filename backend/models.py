@@ -1133,3 +1133,15 @@ class CookieConsent(Base):
     analytics_consent = Column(Boolean, default=False)
     consent_given_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class TermsAcceptance(Base):
+    """Proof that a user accepted a specific version of the Terms and Privacy
+    Policy and confirmed the minimum age, recorded at sign-up."""
+    __tablename__ = "terms_acceptances"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    terms_version = Column(String(20), nullable=False)
+    age_confirmed = Column(Boolean, nullable=False, default=False)
+    accepted_at = Column(DateTime, server_default=func.now(), nullable=False)

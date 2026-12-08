@@ -130,7 +130,7 @@ def emit_subscription_activated(db: Session, user_id: int, username: str, plan_k
     }
 
     plan_info = PLANS.get(plan_key, {})
-    price_str = f"${plan_info.get('amount', 0) / 100:.0f}/{plan_info.get('interval', 'month')}" if plan_info.get("amount") else ""
+    price_str = f"${plan_info.get('amount', 0) / 100:.2f} per {plan_info.get('interval', 'month')}" if plan_info.get("amount") else ""
     trial_end_str = trial_end.strftime("%B %-d, %Y") if trial_end else None
 
     if trial_end_str:
@@ -157,7 +157,7 @@ def emit_subscription_activated(db: Session, user_id: int, username: str, plan_k
             subject, html = trial_started_email(username, plan_name, access_desc, trial_end_str, price_str)
             queue_email(db, user_id, "trial_started", subject, html)
         else:
-            subject, html = subscription_activated_email(username, plan_name, access_desc)
+            subject, html = subscription_activated_email(username, plan_name, access_desc, price_str)
             queue_email(db, user_id, "subscription_activated", subject, html)
     except Exception as e:
         print(f"[Email] Failed to queue subscription email for user {user_id}: {e}")

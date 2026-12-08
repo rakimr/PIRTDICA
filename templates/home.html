@@ -185,13 +185,14 @@
             {% endfor %}
         </div>
     </div>
+    <p class="edge-disclaimer">Edge = our projection compared with the sportsbook line. Model estimate only, not a prediction of results or betting advice. {{ legal.minimum_age }}+. Gambling problem? Call {{ legal.gambling_help_national }}.</p>
 </section>
 {% endif %}
 
 <section class="preview-section">
     <div class="preview-header">
         <h2>YOUR ANALYTICS ARSENAL</h2>
-        <p class="preview-subtitle">Every chart. Every edge. Every angle covered.</p>
+        <p class="preview-subtitle">Charts, matchup data, and prop research in one place.</p>
     </div>
     <div class="preview-grid">
         <div class="preview-card preview-featured">
@@ -275,7 +276,7 @@
             </div>
             <div class="preview-card-content">
                 <h3>Risk-Reward Frontier</h3>
-                <p>Find the slate breakers vs the safe cash plays. Bottom-right = locks. Top-right = tournament winners.</p>
+                <p>Find the slate breakers vs the safe cash plays. Bottom-right = steadier producers. Top-right = high-ceiling, high-variance options.</p>
             </div>
         </div>
 
@@ -424,10 +425,10 @@
         <div class="final-cta-stats">
             {% if player_count > 0 %}<span class="cta-stat"><strong>{{ player_count }}</strong> players analyzed</span>{% endif %}
             {% if game_count > 0 %}<span class="cta-stat"><strong>{{ game_count }}</strong> games tonight</span>{% endif %}
-            <span class="cta-stat"><strong>10</strong> archetypes classified</span>
+            <span class="cta-stat"><strong>11</strong> player archetypes</span>
         </div>
-        <h2>Your edge is waiting.</h2>
-        <a href="/register" class="btn btn-primary btn-large">Start Winning</a>
+        <h2>Free contests. Daily research.</h2>
+        <a href="/register" class="btn btn-primary btn-large">Create Free Account</a>
     </div>
 </section>
 {% endif %}
@@ -462,7 +463,7 @@
 </section>
 {% endif %}
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.js"></script>
+<script src="/static/vendor/chart.umd.min.js"></script>
 <script>
 {% if not user %}
 (function() {

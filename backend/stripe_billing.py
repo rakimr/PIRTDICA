@@ -1,6 +1,8 @@
 import os
 import stripe
 import logging
+
+from backend.legal import plan_billing_terms
 from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
@@ -74,7 +76,7 @@ PRICE_ID_CACHE = {}
 PLANS = {
     "picks": {
         "name": "PIRTDICA Picks",
-        "description": "Access daily HIGH Confidence Props analysis, projection breakdowns, and betting edges.",
+        "description": "Daily player prop research: HIGH Confidence prop analysis and projection breakdowns.",
         "amount": 900,
         "interval": "week",
         "tier": "picks",
@@ -88,7 +90,7 @@ PLANS = {
     },
     "bundle": {
         "name": "PIRTDICA Bundle",
-        "description": "PIRTDICA Picks + PIRTDICA Stat Pack — the complete analytics suite at 40% off.",
+        "description": "PIRTDICA Picks + PIRTDICA Stat Pack — the complete analytics suite in one monthly plan.",
         "amount": 6000,
         "interval": "month",
         "tier": "bundle",
@@ -135,6 +137,12 @@ def ensure_product_and_price(plan_key="picks"):
             metadata={"tier": plan["tier"]},
         )
         logger.info(f"Created Stripe product: {product.id} ({plan['name']})")
+    elif getattr(product, "description", None) != plan["description"]:
+        # Keep the description shown on Stripe Checkout in sync with our copy.
+        try:
+            client.Product.modify(product.id, description=plan["description"])
+        except Exception as e:
+            logger.warning(f"Could not update Stripe product description for {plan['name']}: {e}")
 
     prices = client.Price.list(product=product.id, active=True, limit=10)
     target_price = None
@@ -183,6 +191,8 @@ def create_checkout_session(user, success_url, cancel_url, plan_key="picks"):
         success_url=success_url,
         cancel_url=cancel_url,
         metadata={"user_id": str(user.id), "plan": plan_key},
+        # Clear auto-renewal disclosure shown next to the Subscribe button.
+        custom_text={"submit": {"message": plan_billing_terms(PLANS[plan_key])}},
     )
     session = client.checkout.Session.create(**session_kwargs)
     return session, customer_id

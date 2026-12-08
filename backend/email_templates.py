@@ -86,8 +86,10 @@ def contest_result_email(username: str, score: float, house_score: float,
     return subject, _base_template(content)
 
 
-def subscription_activated_email(username: str, plan_name: str, access_description: str) -> tuple[str, str]:
+def subscription_activated_email(username: str, plan_name: str, access_description: str,
+                                 price_str: str = "") -> tuple[str, str]:
     username = _escape(str(username or ""))
+    renew_price = f" at {_escape(price_str)}" if price_str else ""
     subject = f"Your {plan_name} subscription is active"
     content = f"""
 <h2>Subscription Confirmed</h2>
@@ -97,7 +99,7 @@ def subscription_activated_email(username: str, plan_name: str, access_descripti
 </div>
 <p>{username}, your subscription is now active. Here's what you've unlocked:</p>
 <p><strong>{access_description}</strong></p>
-<p>You can manage your subscription anytime from your profile page.</p>
+<p>Your subscription renews automatically{renew_price} until you cancel. Cancel anytime from your <a href="https://pirtdica.com/billing">Billing page</a>; you keep access until the end of the period you already paid for. All charges are final and non-refundable. See our <a href="https://pirtdica.com/terms">Terms</a> and <a href="https://pirtdica.com/refunds">Refund Policy</a>.</p>
 <a href="https://pirtdica.com/billing" class="cta">MANAGE SUBSCRIPTION</a>
 """
     return subject, _base_template(content)
