@@ -1,0 +1,23 @@
+{% extends "legal/_layout.html" %}
+
+{% block legal_body %}
+<p>We want everyone to be able to use {{ legal.brand_name }}, including people who use screen readers, keyboards, magnification, or other assistive technology. We aim to meet the Web Content Accessibility Guidelines (WCAG) 2.1 Level AA.</p>
+
+<h2 id="measures">What we do</h2>
+<ul>
+    <li>A "Skip to main content" link at the top of every page.</li>
+    <li>Visible focus outlines so you can see where you are when you navigate with the keyboard.</li>
+    <li>Labeled form fields and buttons, with error messages announced to screen readers.</li>
+    <li>Text descriptions for images, and text that meets contrast guidelines.</li>
+    <li>Pages that work when zoomed and on small screens.</li>
+</ul>
+
+<h2 id="limits">Known limitations</h2>
+<ul>
+    <li>Some charts, heatmaps, and shot charts are images or drawings. Their key numbers are not yet all available as text. We are working on text alternatives.</li>
+    <li>Some team logos and player photos come from third-party sites, and we do not control their quality.</li>
+</ul>
+
+<h2 id="feedback">Report a problem</h2>
+<p>If something on the site is hard to use, email <a href="mailto:{{ legal.contact_email }}">{{ legal.contact_email }}</a> and tell us the page and the problem. We will try to fix it, and we will help you get the information in another way in the meantime.</p>
+{% endblock %}

@@ -1,0 +1,103 @@
+{% extends "legal/_layout.html" %}
+
+{% block legal_body %}
+<p class="legal-summary"><strong>Summary:</strong> We collect only what we need to run your account, subscriptions, and contests. We do not sell your personal information, and we do not use advertising or cross-site tracking. Page-view analytics run only if you accept analytics cookies. You can ask us to see, correct, export, or delete your data at any time.</p>
+
+<h2 id="who">1. Who we are</h2>
+<p>{{ legal.legal_name }} ("{{ legal.brand_name }}", "we", "us"), based in {{ legal.business_location }}, operates {{ legal.site_url }}. We are responsible for the personal information described in this policy. Contact: <a href="mailto:{{ legal.contact_email }}">{{ legal.contact_email }}</a>.</p>
+
+<h2 id="collect">2. What we collect and why</h2>
+<div class="legal-table-wrap">
+<table class="standings-table legal-table">
+    <caption class="sr-only">Personal information we collect, why, and how long we keep it</caption>
+    <thead>
+        <tr><th scope="col">Information</th><th scope="col">Why we need it</th><th scope="col">How long we keep it</th></tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td>Username, email address, and password (stored only as a one-way bcrypt hash)</td>
+            <td>To create and secure your account, sign you in, and send password-reset and billing emails</td>
+            <td>Until you delete your account</td>
+        </tr>
+        <tr>
+            <td>Record that you confirmed you are {{ legal.minimum_age }}+ and accepted the Terms and Privacy Policy, with the date and version</td>
+            <td>To show that you agreed to these terms</td>
+            <td>For the life of your account and up to 3 years after, in case of a dispute</td>
+        </tr>
+        <tr>
+            <td>Profile and game activity: display name, avatar and cosmetic choices, contest lineups and scores, Coach vs Coach matches, Coach Coin balance and history, rank, achievements, and in-site notifications</td>
+            <td>To run free contests, rankings, the Shop, and your profile</td>
+            <td>Until you delete your account</td>
+        </tr>
+        <tr>
+            <td>Subscription details: plan, status, renewal date, and the Stripe customer and subscription IDs</td>
+            <td>To give you access to what you paid for and to manage billing</td>
+            <td>While your account exists; payment records may be kept longer where tax or accounting law requires</td>
+        </tr>
+        <tr>
+            <td>Sign-in session ID and single-use password-reset tokens (stored hashed)</td>
+            <td>To keep you signed in and to reset your password securely</td>
+            <td>Sessions expire after 7 days; reset links expire after 60 minutes</td>
+        </tr>
+        <tr>
+            <td>Your cookie choice: a random ID, whether you accepted analytics, when you chose, and your account if you were signed in</td>
+            <td>To remember and honor your choice</td>
+            <td>Until you change it or delete your account</td>
+        </tr>
+        <tr>
+            <td>Analytics, <strong>only if you accept analytics cookies</strong>: the page you viewed, the domain of the site that referred you, your device type (mobile, tablet, or desktop), and the random consent ID</td>
+            <td>To count visits and understand which pages are used, so we can improve the site</td>
+            <td>Deleted automatically after {{ legal.analytics_retention_days }} days</td>
+        </tr>
+        <tr>
+            <td>Messages you send us</td>
+            <td>To answer you</td>
+            <td>As long as needed to resolve your request</td>
+        </tr>
+    </tbody>
+</table>
+</div>
+<p>We do <strong>not</strong> collect your real name, postal address, phone number, date of birth, precise location, or card numbers. Card details go directly to Stripe. Our servers briefly process your network (IP) address to deliver pages and protect the site, but we do not store it in our analytics.</p>
+<p>Before {{ legal.effective_date }}, our analytics also recorded a hashed network address, your browser's user-agent string, and your account ID with page views. We have deleted those fields from our analytics records and no longer collect them.</p>
+
+<h2 id="legal-bases">3. Legal bases (for visitors in the EU, UK, and similar regions)</h2>
+<p>We process account, game, and subscription data to perform our contract with you. We use analytics only with your consent, which you can withdraw at any time in <a href="/cookie-settings">Cookie Settings</a>. We process security and dispute records based on our legitimate interests in protecting the Service, and we keep tax and payment records to comply with legal obligations.</p>
+
+<h2 id="public">4. What other users can see</h2>
+<p>Your username, display name, avatar and cosmetics, rank, achievements, contest results, and leaderboard position are visible to other people on the Service. Your email address, subscription details, and Coach Coin history are never shown publicly.</p>
+
+<h2 id="sharing">5. Who we share data with</h2>
+<p>We do not sell or rent personal information, and we do not share it for targeted advertising. We share it only with service providers that help us run the Service, and only as needed:</p>
+<ul>
+    <li><strong>Replit</strong> — hosts the website and servers.</li>
+    <li><strong>Supabase</strong> — hosts our database.</li>
+    <li><strong>Stripe</strong> — processes payments and manages subscriptions. We send Stripe your email address, username, and account ID. See <a href="https://stripe.com/privacy" rel="noopener" target="_blank">Stripe's privacy policy<span class="sr-only"> (opens in a new tab)</span></a>.</li>
+    <li><strong>Resend</strong> — delivers password-reset and subscription emails.</li>
+</ul>
+<p>Team logos and player photos are loaded from ESPN and Basketball Reference image servers, so your browser connects to those servers and they receive your IP address, as with any website you visit. Our fonts and chart software are hosted on our own servers.</p>
+<p>We may also disclose information if required by law, to protect our rights or users' safety, or as part of a merger, acquisition, or sale of assets, in which case this policy will continue to apply to your information.</p>
+
+<h2 id="emails">6. Emails</h2>
+<p>We send only account and service emails, such as password resets and subscription confirmations. We do not send marketing emails.</p>
+
+<h2 id="rights">7. Your choices and rights</h2>
+<ul>
+    <li><strong>Analytics:</strong> turn analytics on or off anytime in <a href="/cookie-settings">Cookie Settings</a>. We also treat a browser's Global Privacy Control signal as a refusal of analytics.</li>
+    <li><strong>Access, correction, and export:</strong> email us and we will send you a copy of your data in a common format or correct it.</li>
+    <li><strong>Deletion:</strong> email us from the address on your account to delete your account. We will cancel any active subscription, then delete or anonymize your personal information within 30 days. We keep only what the law requires us to keep, such as payment records.</li>
+    <li><strong>Additional rights:</strong> depending on where you live (for example, in California or the EU/UK), you may have rights to know, delete, correct, restrict or object to processing, and to complain to a data-protection authority. We honor these requests from any user, and we will not treat you differently for using them.</li>
+</ul>
+<p>To protect your account, we will verify that a request comes from the account holder, usually by replying to the email address on the account. We respond within 30 days.</p>
+
+<h2 id="security">8. Security</h2>
+<p>We use HTTPS encryption, hashed passwords and reset tokens, secure session cookies, sign-in attempt limits, and database access controls. No system is perfectly secure. If a security breach affects your personal information, we will notify you and the authorities as required by law, including New York's SHIELD Act.</p>
+
+<h2 id="age">9. Age requirement</h2>
+<p>The Service is only for people {{ legal.minimum_age }} and older and is not directed to children. If we learn that someone under {{ legal.minimum_age }} has created an account, we will delete it. Contact us if you believe this has happened.</p>
+
+<h2 id="transfers">10. Where data is processed</h2>
+<p>We and our service providers process data in the United States. If you use the Service from outside the U.S., your information will be transferred to and processed in the U.S.</p>
+
+<h2 id="changes">11. Changes to this policy</h2>
+<p>We will post any changes here with a new effective date, and we will notify account holders before material changes take effect.</p>
+{% endblock %}

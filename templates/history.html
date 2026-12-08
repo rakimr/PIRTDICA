@@ -45,7 +45,7 @@
     {% set players = detail.players %}
     {% set house_players = detail.house_players %}
     <div class="history-card {% if entry.contest.status == 'completed' %}{% if entry.beat_house %}history-win{% else %}history-loss{% endif %}{% else %}history-pending{% endif %}">
-        <div class="history-card-header" onclick="this.parentElement.classList.toggle('expanded')">
+        <div class="history-card-header" role="button" tabindex="0" aria-expanded="false" onclick="this.setAttribute('aria-expanded', this.parentElement.classList.toggle('expanded'))">
             <div class="history-card-date">
                 {{ entry.created_at.strftime('%b %d, %Y') }}
             </div>

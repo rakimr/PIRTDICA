@@ -1,0 +1,34 @@
+{% extends "legal/_layout.html" %}
+
+{% block legal_body %}
+<p class="legal-summary"><strong>Summary:</strong> You can cancel anytime. Cancellation stops future charges, and you keep access until the end of the period you paid for. Payments already made are not refunded.</p>
+
+<h2 id="plans">1. What you are paying for</h2>
+<ul>
+    {% for plan in plans %}
+    <li><strong>{{ plan.name }}</strong> — {{ plan.price }} per {{ plan.interval }}, renewing automatically until you cancel.</li>
+    {% endfor %}
+</ul>
+<p>We do not currently offer free trials. You are charged when you subscribe, and again at the start of each new billing period.</p>
+
+<h2 id="cancel">2. How to cancel</h2>
+<ol>
+    <li>Sign in and open the <a href="/billing">Billing</a> page (also linked from your profile).</li>
+    <li>Choose <strong>Cancel Subscription</strong> and confirm on the secure Stripe page.</li>
+</ol>
+<p>You can also email <a href="mailto:{{ legal.contact_email }}">{{ legal.contact_email }}</a> from the address on your account and we will cancel for you. Cancel before your renewal date to avoid the next charge.</p>
+
+<h2 id="no-refunds">3. No refunds</h2>
+<p>All subscription charges are final and non-refundable, including charges for partly used billing periods, for periods in which you did not use the Service, and for renewals you forgot to cancel. After you cancel, you keep access until the end of the current paid period, and you will not be charged again.</p>
+<p>Subscriber content is sports analysis for information and entertainment only. Refunds are not given because a pick, projection, or analysis did not turn out as expected.</p>
+
+<h2 id="exceptions">4. Exceptions</h2>
+<ul>
+    <li><strong>Billing errors:</strong> if you were charged twice for the same plan or charged after a confirmed cancellation, email us and we will refund the incorrect charge.</li>
+    <li><strong>Account closed by us without cause:</strong> we will refund the unused part of your current paid period, as described in our <a href="/terms#termination">Terms</a>.</li>
+    <li><strong>Your legal rights:</strong> this policy does not limit any refund rights you have under laws that cannot be waived.</li>
+</ul>
+
+<h2 id="disputes">5. Questions and chargebacks</h2>
+<p>If you have a billing problem, please email us first at <a href="mailto:{{ legal.contact_email }}">{{ legal.contact_email }}</a>. We will reply as soon as we can. Coach Coin and in-game items have no cash value and are never refunded for money.</p>
+{% endblock %}

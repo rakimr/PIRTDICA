@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Cookie Settings — PIRTDICA{% endblock %}
+{% block content %}
+<div class="cookie-settings-page">
+    <h1>Cookie Settings</h1>
+    <p class="cookie-settings-intro">Control how PIRTDICA uses cookies on your device. Changes take effect immediately.</p>
+
+    <div class="cookie-settings-card">
+        <div class="cookie-setting-row">
+            <div class="cookie-setting-info">
+                <h3>Essential Cookies</h3>
+                <p>Required for login, navigation, and basic site functionality. These cannot be disabled.</p>
+            </div>
+            <div class="cookie-setting-toggle">
+                <label class="toggle-switch disabled">
+                    <input type="checkbox" checked disabled aria-label="Essential cookies (always on)">
+                    <span class="toggle-slider"></span>
+                </label>
+                <span class="toggle-label">Always On</span>
+            </div>
+        </div>
+
+        <div class="cookie-setting-row">
+            <div class="cookie-setting-info">
+                <h3>Analytics Cookies</h3>
+                <p>Our own first-party analytics. When on, we record the page you viewed, the domain of the site that referred you, your device type, and a random ID — no advertising, no cross-site tracking, and nothing is shared with analytics companies. Records are deleted after {{ legal.analytics_retention_days }} days. A browser Global Privacy Control signal turns this off.</p>
+            </div>
+            <div class="cookie-setting-toggle">
+                <label class="toggle-switch">
+                    <input type="checkbox" id="analyticsToggle" aria-label="Analytics cookies" {% if analytics_on %}checked{% endif %}>
+                    <span class="toggle-slider"></span>
+                </label>
+                <span class="toggle-label" id="analyticsLabel">{{ "On" if analytics_on else "Off" }}</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="cookie-settings-actions">
+        <button type="button" class="btn btn-primary" id="saveCookieSettings" aria-live="polite" onclick="saveCookieSettings()">Save Preferences</button>
+    </div>
+
+    <div class="cookie-settings-note">
+        <p>You can change these settings at any time. See our <a href="/cookies">Cookie Policy</a> and <a href="/privacy">Privacy Policy</a>. Questions: <a href="mailto:{{ legal.contact_email }}">{{ legal.contact_email }}</a>.</p>
+    </div>
+</div>
+
+<script>
+document.getElementById('analyticsToggle').addEventListener('change', function() {
+    document.getElementById('analyticsLabel').textContent = this.checked ? 'On' : 'Off';
+});
+
+function saveCookieSettings() {
+    var analytics = document.getElementById('analyticsToggle').checked;
+    var btn = document.getElementById('saveCookieSettings');
+    btn.textContent = 'Saving...';
+    btn.disabled = true;
+    fetch('/api/cookie-consent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ analytics: analytics })
+    }).then(function(r) { return r.json(); })
+    .then(function() {
+        btn.textContent = 'Saved';
+        setTimeout(function() {
+            btn.textContent = 'Save Preferences';
+            btn.disabled = false;
+        }, 2000);
+    }).catch(function() {
+        btn.textContent = 'Error — Try Again';
+        btn.disabled = false;
+    });
+}
+</script>
+{% endblock %}

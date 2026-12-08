@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block title %}{{ page_title }} - PIRTDICA{% endblock %}
+
+{% block content %}
+<article class="legal-page">
+    <nav class="legal-nav" aria-label="Legal pages">
+        <a href="/terms" {% if active == 'terms' %}aria-current="page"{% endif %}>Terms</a>
+        <a href="/privacy" {% if active == 'privacy' %}aria-current="page"{% endif %}>Privacy</a>
+        <a href="/cookies" {% if active == 'cookies' %}aria-current="page"{% endif %}>Cookies</a>
+        <a href="/refunds" {% if active == 'refunds' %}aria-current="page"{% endif %}>Refunds</a>
+        <a href="/accessibility" {% if active == 'accessibility' %}aria-current="page"{% endif %}>Accessibility</a>
+    </nav>
+    <header class="legal-header">
+        <h1>{{ page_title }}</h1>
+        <p class="legal-meta">Effective {{ legal.effective_date }} &middot; {{ legal.legal_name }}</p>
+    </header>
+    <div class="legal-body">
+        {% block legal_body %}{% endblock %}
+    </div>
+    <section class="legal-contact" aria-labelledby="legal-contact-heading">
+        <h2 id="legal-contact-heading">Contact us</h2>
+        <p>{{ legal.legal_name }}, {{ legal.business_location }}<br>
+        Email: <a href="mailto:{{ legal.contact_email }}">{{ legal.contact_email }}</a></p>
+    </section>
+</article>
+{% endblock %}

@@ -63,7 +63,13 @@ def test_checkout_session_never_sends_trial_configuration(monkeypatch):
         "success_url": "https://example.test/success",
         "cancel_url": "https://example.test/cancel",
         "metadata": {"user_id": "12", "plan": "bundle"},
+        "custom_text": {"submit": {"message": stripe_billing.plan_billing_terms(stripe_billing.PLANS["bundle"])}},
     }]
+    disclosure = checkout_calls[0]["custom_text"]["submit"]["message"]
+    assert len(disclosure) <= 1200
+    assert "renews automatically every month at $60.00" in disclosure
+    assert "non-refundable" in disclosure
+    assert "trial" not in disclosure.lower()
     assert "trial_days" not in inspect.signature(
         stripe_billing.create_checkout_session
     ).parameters
@@ -129,7 +135,8 @@ def test_pricing_cards_render_paid_subscribe_buttons_even_with_old_context():
         autoescape=True,
     ).get_template("pricing_cards.html")
 
-    rendered = template.render(user=SimpleNamespace(id=1), trial_eligible=True)
+    from backend.legal import template_context
+    rendered = template.render(user=SimpleNamespace(id=1), trial_eligible=True, legal=template_context())
 
     assert rendered.count(">Subscribe</a>") == 3
     assert "trial" not in rendered.lower()

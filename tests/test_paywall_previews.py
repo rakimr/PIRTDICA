@@ -14,6 +14,8 @@ def render(template, **changes):
     env = Environment(loader=FileSystemLoader(ROOT / "templates"),
                       autoescape=select_autoescape(["html"]))
     env.filters["player_name"] = lambda name, *args: name
+    from backend.legal import template_context as _legal_ctx
+    env.globals["legal"] = _legal_ctx()
     from utils.paywall_media import paywall_media_version
     env.globals["paywall_media_version"] = paywall_media_version
     env.globals["trusted_base_url"] = lambda request: "https://pirtdica.com"

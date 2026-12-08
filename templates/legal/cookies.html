@@ -1,0 +1,35 @@
+{% extends "legal/_layout.html" %}
+
+{% block legal_body %}
+<p class="legal-summary"><strong>Summary:</strong> We use a few essential cookies to keep you signed in and remember your choices. Analytics cookies are off until you click "Accept analytics". We do not use advertising, social-media, or cross-site tracking cookies. <a href="/cookie-settings">Change your cookie settings</a>.</p>
+
+<h2 id="what">1. What cookies are</h2>
+<p>Cookies are small text files that a website stores in your browser. We also use your browser's temporary session storage for a few display settings; it stays on your device and is not sent to us.</p>
+
+<h2 id="list">2. Cookies we use</h2>
+<div class="legal-table-wrap">
+<table class="standings-table legal-table">
+    <caption class="sr-only">Cookies set by {{ legal.brand_name }}</caption>
+    <thead>
+        <tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Purpose</th><th scope="col">Expires</th></tr>
+    </thead>
+    <tbody>
+        <tr><td><code>session_token</code></td><td>Essential</td><td>Keeps you signed in. Only set when you sign in.</td><td>7 days</td></tr>
+        <tr><td><code>consent_id</code></td><td>Essential</td><td>Random ID that records your cookie choice.</td><td>1 year</td></tr>
+        <tr><td><code>analytics_consent</code></td><td>Essential</td><td>Remembers whether you accepted or declined analytics.</td><td>1 year</td></tr>
+        <tr><td><code>show_subscribe_prompt</code></td><td>Essential</td><td>Shows the plan options once after you register or sign in.</td><td>60 seconds</td></tr>
+        <tr><td><code>pirtdica_league</code></td><td>Preference</td><td>Remembers whether you chose NBA or WNBA. Only set when you switch leagues.</td><td>30 days</td></tr>
+    </tbody>
+</table>
+</div>
+<p>Session storage (on your device only): <code>leagueSwitchTo</code> and <code>pirtdicaPageNavigationPending</code> show the loading animation when you switch leagues or pages. They are cleared when you close the tab.</p>
+
+<h2 id="analytics">3. Analytics</h2>
+<p>We run our own analytics. No outside analytics company is involved. If you accept, each page you view records the page address, the domain of the site that referred you, your device type, and your random consent ID. These records are deleted after {{ legal.analytics_retention_days }} days. If you decline or do not choose, nothing is recorded. If your browser sends a Global Privacy Control signal, we treat it as a refusal and record nothing.</p>
+
+<h2 id="third-party">4. Third parties</h2>
+<p>When you check out, you go to Stripe's payment page, which sets its own cookies to process payments and prevent fraud (see <a href="https://stripe.com/legal/cookies-policy" rel="noopener" target="_blank">Stripe's cookie policy<span class="sr-only"> (opens in a new tab)</span></a>). Team logos and player photos load from ESPN and Basketball Reference image servers. We do not ask those servers to set cookies, but your browser connects to them directly.</p>
+
+<h2 id="control">5. Your choices</h2>
+<p>Change your analytics choice anytime in <a href="/cookie-settings">Cookie Settings</a>. You can also block or delete cookies in your browser settings. If you block essential cookies, you will not be able to sign in.</p>
+{% endblock %}

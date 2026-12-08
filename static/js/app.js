@@ -392,6 +392,8 @@ function handleCookieConsent(accepted) {
 }
 
 function trackPageView() {
+    // Global Privacy Control is treated as a refusal of analytics.
+    if (navigator.globalPrivacyControl === true) return;
     fetch('/api/track', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -612,3 +614,15 @@ function trackPageView() {
         updateCarousel();
     });
 })();
+
+// Keyboard access for non-button elements marked role="button": Enter or
+// Space activates them the same way a mouse click does.
+document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    var el = e.target;
+    if (!el || el.getAttribute('role') !== 'button') return;
+    var tag = el.tagName;
+    if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    e.preventDefault();
+    el.click();
+});

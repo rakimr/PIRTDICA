@@ -248,7 +248,7 @@
             </div>
             {% endfor %}
         </div>
-        <p class="chart-description" style="margin-top:10px; font-size:0.8rem; color:#9ca3af;">Signals are on-court and schedule-based only. This is a fade/monitor tool, not a guarantee.</p>
+        <p class="chart-description" style="margin-top:10px; font-size:0.8rem; color:var(--text-muted);">Signals are on-court and schedule-based only. This is a fade/monitor tool, not a guarantee.</p>
     </div>
     {% endif %}
 
@@ -310,7 +310,7 @@
                         data-headshot="{{ player_headshot_url(p.player_name, league|default('nba')) }}">
                         <td class="col-pos"><span class="pos-badge">{{ p.get('true_position', '') }}</span></td>
                         <td class="col-name">
-                            <span class="player-name-link" onclick="openExplorerShotChart('{{ p.player_name }}', event)" title="View shot chart">{{ p.player_name|player_name(league|default('nba'), 'md') }}</span>
+                            <span class="player-name-link" role="button" tabindex="0" onclick="openExplorerShotChart('{{ p.player_name }}', event)" title="View shot chart">{{ p.player_name|player_name(league|default('nba'), 'md') }}</span>
                         </td>
                         <td>
                             {% if p.get('injury_status') == 'OUT' %}
@@ -473,7 +473,7 @@
 
 <div id="explorer-shot-chart-modal" class="sc-modal-overlay" style="display:none;" onclick="if(event.target===this)closeExplorerShotChart()">
     <div class="sc-modal">
-        <button class="sc-close" onclick="closeExplorerShotChart()">&times;</button>
+        <button type="button" class="sc-close" onclick="closeExplorerShotChart()" aria-label="Close shot chart">&times;</button>
         <div class="sc-header">
             <div class="sc-player-info">
                 <h2 id="esc-player-name"></h2>
@@ -500,7 +500,7 @@
     <div class="trend-modal">
         <div class="trend-modal-header">
             <h3 id="trend-modal-title"></h3>
-            <button class="trend-modal-close" onclick="closeTrendModal()">&times;</button>
+            <button type="button" class="trend-modal-close" onclick="closeTrendModal()" aria-label="Close">&times;</button>
         </div>
         <div class="trend-modal-body">
             <canvas id="trend-chart" height="260"></canvas>

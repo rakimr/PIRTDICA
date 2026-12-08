@@ -1,0 +1,97 @@
+{% extends "legal/_layout.html" %}
+
+{% block legal_body %}
+<p class="legal-summary"><strong>Summary:</strong> You must be {{ legal.minimum_age }} or older. {{ legal.brand_name }} provides sports statistics and analysis for information and entertainment only. It is not betting advice, and no result is guaranteed. Paid plans renew automatically until you cancel, and charges are non-refundable. Coach Coin has no cash value. This summary is not a substitute for the full terms below.</p>
+
+<h2 id="agreement">1. Agreement to these terms</h2>
+<p>These Terms &amp; Conditions ("Terms") are an agreement between you and {{ legal.legal_name }} ("{{ legal.brand_name }}", "we", "us"), which operates {{ legal.site_url }} (the "Service"). By creating an account, subscribing, or using the Service, you agree to these Terms, our <a href="/privacy">Privacy Policy</a>, our <a href="/cookies">Cookie Policy</a>, and our <a href="/refunds">Refund Policy</a>. If you do not agree, do not use the Service.</p>
+
+<h2 id="eligibility">2. Eligibility</h2>
+<p>You must be at least {{ legal.minimum_age }} years old, and old enough to form a binding contract where you live, to create an account or use the Service. You are responsible for making sure your use of the Service is legal where you are located.</p>
+
+<h2 id="accounts">3. Your account</h2>
+<ul>
+    <li>Give accurate information when you register and keep your email address current.</li>
+    <li>Keep your password confidential. You are responsible for activity on your account.</li>
+    <li>One person per account. Do not share, sell, or transfer your account or subscription.</li>
+    <li>Usernames must not impersonate others or be offensive. We may rename or remove a username that breaks these rules.</li>
+    <li>Tell us right away at <a href="mailto:{{ legal.contact_email }}">{{ legal.contact_email }}</a> if you believe your account has been accessed without permission.</li>
+</ul>
+
+<h2 id="not-advice">4. Information and entertainment only — not betting advice</h2>
+<p>Projections, prop analysis, confidence labels, "edge" percentages, charts, articles, and other content are produced by statistical models and automated tools, including AI-assisted writing. They describe model estimates, which can be wrong, incomplete, or out of date. An "edge" is the difference between our projection and a sportsbook line; it is not a promise of profit or a measure of how often a pick wins.</p>
+<ul>
+    <li>Nothing on the Service is financial, investment, legal, or gambling advice, and no outcome is guaranteed. Past results do not predict future results.</li>
+    <li>{{ legal.brand_name }} is not a sportsbook. We do not accept, place, or settle wagers, and we do not hold money for users.</li>
+    <li>Any decision to bet is yours alone, at your own risk, and must comply with the laws where you are located.</li>
+    <li>If gambling is causing problems for you or someone you know, call {{ legal.gambling_help_national }}. New York residents can call the HOPEline at {{ legal.gambling_help_new_york }}.</li>
+</ul>
+
+<h2 id="subscriptions">5. Paid subscriptions and automatic renewal</h2>
+<p>Paid plans unlock subscriber-only content. Current plans and prices (in U.S. dollars):</p>
+<ul>
+    {% for plan in plans %}
+    <li><strong>{{ plan.name }}</strong> — {{ plan.price }} per {{ plan.interval }}. {{ plan.description }}</li>
+    {% endfor %}
+</ul>
+<ul>
+    <li><strong>Automatic renewal.</strong> Your subscription starts when your payment is accepted and renews automatically at the end of each billing period (weekly or monthly, as shown above) at the then-current price, charged to the payment method you provided, until you cancel.</li>
+    <li><strong>How to cancel.</strong> Cancel anytime online from the <a href="/billing">Billing</a> page ("Cancel Subscription"), or email <a href="mailto:{{ legal.contact_email }}">{{ legal.contact_email }}</a>. Cancellation stops future renewals. You keep access until the end of the period you already paid for.</li>
+    <li><strong>No free trial.</strong> We do not currently offer free trials. Payment is taken when you subscribe.</li>
+    <li><strong>Price changes.</strong> We will give you notice by email before a price change applies to your subscription, so you can cancel before it takes effect.</li>
+    <li><strong>Refunds.</strong> All charges are final and non-refundable, as explained in our <a href="/refunds">Refund Policy</a>.</li>
+    <li><strong>Payment processing.</strong> Payments are processed by Stripe. We never see or store your full card number.</li>
+    <li><strong>Failed payments.</strong> If a renewal payment fails, subscriber access may be paused until payment succeeds.</li>
+</ul>
+
+<h2 id="coach-coin">6. Free contests and Coach Coin</h2>
+<p>"Beat the House", "Coach vs Coach", rankings, achievements, and the Shop are free features that use Coach Coin, a virtual in-game point.</p>
+<ul>
+    <li>Coach Coin is earned only through free gameplay and sign-up rewards. It cannot be bought with money.</li>
+    <li>Coach Coin has no cash or monetary value. It cannot be sold, transferred, exchanged, withdrawn, or redeemed for money, prizes, or anything of value outside the Service.</li>
+    <li>Coach vs Coach matches use Coach Coin only; a portion of each match pot is removed as a game fee. No real money is involved.</li>
+    <li>Coach Coin, cosmetic items, rankings, and achievements are a limited license to use within the Service. We may adjust, reset, or discontinue them, and they end if your account is closed.</li>
+    <li>Contest scoring relies on third-party game data. We may correct scores when that data changes or contains errors.</li>
+</ul>
+
+<h2 id="acceptable-use">7. Acceptable use</h2>
+<p>You agree not to:</p>
+<ul>
+    <li>copy, resell, publish, or redistribute subscriber-only content, including picks, articles, and charts;</li>
+    <li>scrape, crawl, or bulk-download the Service, or use bots, scripts, or multiple accounts to gain an advantage;</li>
+    <li>probe, attack, overload, or bypass the security or access controls of the Service;</li>
+    <li>harass other users or post unlawful, hateful, or infringing material; or</li>
+    <li>use the Service for any unlawful purpose.</li>
+</ul>
+
+<h2 id="ip">8. Intellectual property and third-party marks</h2>
+<p>The Service, including its software, design, text, models, articles, and charts, is owned by {{ legal.legal_name }} or its licensors and is protected by law. We give you a personal, non-exclusive, non-transferable, revocable license to use the Service for your own non-commercial use under these Terms.</p>
+<p>{{ legal.brand_name }} is not affiliated with, endorsed by, or sponsored by the NBA, the WNBA, any team, any player, ESPN, FanDuel, or any sportsbook. Team names, logos, and player names and images belong to their respective owners and are used only to identify the teams and players discussed. Some team logos and player photos are loaded from third-party sports sites. If you own content that you believe is used improperly, email <a href="mailto:{{ legal.contact_email }}">{{ legal.contact_email }}</a> with the details and we will review it and remove it where appropriate.</p>
+
+<h2 id="third-party">9. Third-party data and services</h2>
+<p>The Service relies on third-party statistics, schedules, injury reports, and odds. We do not control those sources and are not responsible for their accuracy, availability, or changes.</p>
+
+<h2 id="termination">10. Suspension and termination</h2>
+<p>You may stop using the Service at any time and ask us to delete your account (see the <a href="/privacy">Privacy Policy</a>). We may suspend or close accounts that break these Terms or harm the Service or other users. If we close your account without cause, we will refund the unused part of your current paid period. If we close it because you broke these Terms, no refund is due.</p>
+
+<h2 id="disclaimers">11. Disclaimers</h2>
+<p>THE SERVICE IS PROVIDED "AS IS" AND "AS AVAILABLE". TO THE FULLEST EXTENT PERMITTED BY LAW, WE DISCLAIM ALL WARRANTIES, EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, AND NON-INFRINGEMENT. WE DO NOT WARRANT THAT THE SERVICE WILL BE UNINTERRUPTED OR ERROR-FREE, OR THAT ANY PROJECTION, PICK, OR ANALYSIS WILL BE ACCURATE OR PROFITABLE.</p>
+
+<h2 id="liability">12. Limitation of liability</h2>
+<p>TO THE FULLEST EXTENT PERMITTED BY LAW, {{ legal.legal_name|upper }} AND ITS OWNERS, MEMBERS, AND CONTRACTORS WILL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, OR FOR ANY LOSS OF PROFITS, WAGERS, BETTING LOSSES, DATA, OR GOODWILL, ARISING FROM YOUR USE OF THE SERVICE. OUR TOTAL LIABILITY FOR ANY CLAIM RELATING TO THE SERVICE IS LIMITED TO THE GREATER OF THE AMOUNT YOU PAID US IN THE THREE MONTHS BEFORE THE CLAIM AROSE OR US $50.</p>
+
+<h2 id="indemnity">13. Indemnity</h2>
+<p>You agree to defend and indemnify {{ legal.legal_name }} against claims, losses, and costs (including reasonable attorneys' fees) arising from your breach of these Terms or your misuse of the Service.</p>
+
+<h2 id="law">14. Governing law and disputes</h2>
+<p>These Terms are governed by the laws of the State of {{ legal.governing_state }}, USA, without regard to its conflict-of-law rules. Before filing a claim, please email us so we can try to resolve the issue informally within 30 days. Any dispute that is not resolved informally will be brought exclusively in the state or federal courts located in the State of {{ legal.governing_state }}, and you and we consent to their jurisdiction. Either party may bring an eligible claim in small claims court instead.</p>
+
+<h2 id="consumer-rights">15. Your legal rights</h2>
+<p>Nothing in these Terms limits any rights you have under consumer protection or other laws that cannot be waived or limited by contract. If any part of these Terms is found unenforceable, the rest stays in effect.</p>
+
+<h2 id="changes">16. Changes to these terms</h2>
+<p>We may update these Terms. We will post the new version here with a new effective date, and we will notify account holders by email or on the site before material changes take effect. Continuing to use the Service after the effective date means you accept the updated Terms.</p>
+
+<h2 id="misc">17. Other terms</h2>
+<p>These Terms, together with the policies linked above, are the entire agreement between you and us about the Service. Our failure to enforce a provision is not a waiver. You may not assign these Terms; we may assign them in connection with a merger, acquisition, or sale of assets.</p>
+{% endblock %}
