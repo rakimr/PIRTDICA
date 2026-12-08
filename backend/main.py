@@ -326,30 +326,38 @@ def get_coach_rank(wins: int) -> dict:
             return rank
     return {"name": "Unranked", "frame": None}
 
-def set_session_cookie(response: Response, token: str):
+def set_session_cookie(response: Response, token: str, secure: bool = False):
     response.set_cookie(
         "session_token", 
         token, 
         max_age=604800,
         httponly=True,
         samesite="lax",
+        secure=secure,
         path="/"
     )
 
-def html_redirect(url: str, token: str = None, extra_cookies: dict = None):
+def html_redirect(url: str, token: str = None, extra_cookies: dict = None,
+                  secure: bool = False):
     response = RedirectResponse(url=url, status_code=303)
     if token:
-        set_session_cookie(response, token)
+        set_session_cookie(response, token, secure=secure)
     if extra_cookies:
         for k, v in extra_cookies.items():
             response.set_cookie(k, v["value"], max_age=v.get("max_age", 60), httponly=v.get("httponly", False))
     return response
 
+# Name-suffix patterns use (?<!\s) and possessive \s++ so matching stays
+# linear: the old r'\s+(Jr...)$' took seconds on long runs of spaces sent to
+# public player endpoints (ReDoS). Output is identical for real names. The
+# pattern is inlined because helper scripts copy these functions standalone.
+MAX_PLAYER_NAME_PARAM = 100
+
 def normalize_name(name):
     import unicodedata
     import re
     name = unicodedata.normalize('NFKD', str(name or '')).encode('ASCII', 'ignore').decode('ASCII')
-    name = re.sub(r'\s+(Jr\.?|Sr\.?|II|III|IV)$', '', name, flags=re.IGNORECASE)
+    name = re.sub(r'(?<!\s)\s++(?:Jr\.?|Sr\.?|II|III|IV)$', '', name, flags=re.IGNORECASE)
     return name.strip()
 
 _player_headshot_cache = {}
@@ -376,7 +384,7 @@ def _headshot_name_keys(name):
     if not value:
         return ()
     normalized = normalize_name(value)
-    suffixless = re.sub(r'\s+(Jr\.?|Sr\.?|II|III|IV)$', '', value, flags=re.IGNORECASE).strip()
+    suffixless = re.sub(r'(?<!\s)\s++(?:Jr\.?|Sr\.?|II|III|IV)$', '', value, flags=re.IGNORECASE).strip()
     return tuple(dict.fromkeys(
         key.casefold() for key in (
             nba_player_name_key(value), value, normalized, suffixless, normalize_name(suffixless)
@@ -602,6 +610,8 @@ def render_player_name(name, league="nba", size="sm", extra_class=""):
 
 templates.env.filters["player_name"] = render_player_name
 templates.env.globals["player_headshot_url"] = get_player_headshot_url
+from backend.security import trusted_base_url as _trusted_base_url
+templates.env.globals["trusted_base_url"] = _trusted_base_url
 from utils.paywall_media import paywall_media_version
 from utils.archetype_fallback import fallback_info
 templates.env.globals["paywall_media_version"] = paywall_media_version
@@ -1235,9 +1245,8 @@ async def subscribe_page(request: Request, db: Session = Depends(get_db)):
         print(f"[Stripe] User {user.id} ({user.username}) already covered for {plan_key} — redirecting to /billing")
         return html_redirect("/billing")
     cancel_map = {"picks": "/articles", "statpack": "/trends", "bundle": "/"}
-    base_url = str(request.base_url).rstrip("/")
-    if base_url.startswith("http://") and request.headers.get("x-forwarded-proto") == "https":
-        base_url = base_url.replace("http://", "https://", 1)
+    from backend.security import trusted_base_url
+    base_url = trusted_base_url(request)
     try:
         session, customer_id = create_checkout_session(
             user,
@@ -1571,9 +1580,8 @@ async def billing_portal_redirect(request: Request, db: Session = Depends(get_db
         return html_redirect("/login")
     if not user.stripe_customer_id:
         return html_redirect("/billing")
-    base_url = str(request.base_url).rstrip("/")
-    if base_url.startswith("http://") and request.headers.get("x-forwarded-proto") == "https":
-        base_url = base_url.replace("http://", "https://", 1)
+    from backend.security import trusted_base_url
+    base_url = trusted_base_url(request)
     try:
         session = create_billing_portal_session(user.stripe_customer_id, f"{base_url}/billing")
         return html_redirect(session.url)
@@ -2007,6 +2015,7 @@ async def register(
     db: Session = Depends(get_db)
 ):
     from backend.profanity_filter import check_username
+    from backend.security import password_problem, request_is_https
     is_valid, filter_reason = check_username(username)
     if not is_valid:
         return templates.TemplateResponse("register.html", {
@@ -2014,8 +2023,24 @@ async def register(
             "error": filter_reason
         })
 
+    # Emails are stored lowercase and compared case-insensitively so nobody
+    # can open a second account on a look-alike casing of someone's address.
+    email = (email or "").strip().lower()
+    if not email or "@" not in email or len(email) > 100:
+        return templates.TemplateResponse("register.html", {
+            "request": request,
+            "error": "Please enter a valid email address."
+        })
+    pw_error = password_problem(password)
+    if pw_error:
+        return templates.TemplateResponse("register.html", {
+            "request": request,
+            "error": pw_error
+        })
+
     existing = db.query(models.User).filter(
-        (models.User.username == username) | (models.User.email == email)
+        (func.lower(models.User.username) == username.lower())
+        | (func.lower(models.User.email) == email)
     ).first()
     if existing:
         return templates.TemplateResponse("register.html", {
@@ -2068,7 +2093,8 @@ async def register(
             extra_cookies["show_subscribe_prompt"] = {"value": "1", "max_age": 60, "httponly": False}
     except Exception:
         extra_cookies["show_subscribe_prompt"] = {"value": "1", "max_age": 60, "httponly": False}
-    return html_redirect("/", token=token, extra_cookies=extra_cookies)
+    return html_redirect("/", token=token, extra_cookies=extra_cookies,
+                         secure=request_is_https(request))
 
 @app.get("/login")
 async def login_page(request: Request):
@@ -2081,17 +2107,31 @@ async def login(
     password: str = Form(...),
     db: Session = Depends(get_db)
 ):
+    from backend.security import (
+        burn_password_check, login_throttle, request_is_https,
+    )
+    username = (username or "").strip()[:50]
+    if login_throttle.is_blocked(username):
+        return templates.TemplateResponse("login.html", {
+            "request": request,
+            "error": "Too many sign-in attempts. Please wait 15 minutes or reset your password."
+        }, status_code=429)
+
+    # One message and equal bcrypt work whether or not the username exists,
+    # so neither the wording nor the response time reveals real accounts.
     user = db.query(models.User).filter(models.User.username == username).first()
-    if not user:
+    if user:
+        password_ok = auth.verify_password(password, user.password_hash)
+    else:
+        burn_password_check(password)
+        password_ok = False
+    if not password_ok:
+        login_throttle.record(username)
         return templates.TemplateResponse("login.html", {
             "request": request,
-            "error": "Wrong username — no account found with that name"
+            "error": "Wrong username or password — try again"
         })
-    if not auth.verify_password(password, user.password_hash):
-        return templates.TemplateResponse("login.html", {
-            "request": request,
-            "error": "Wrong password — try again"
-        })
+    login_throttle.reset(username)
     
     if getattr(user, 'is_banned', False):
         return templates.TemplateResponse("login.html", {
@@ -2107,7 +2147,8 @@ async def login(
             extra_cookies["show_subscribe_prompt"] = {"value": "1", "max_age": 60, "httponly": False}
     except Exception as e:
         print(f"[LOGIN] Stripe check failed for {username}, skipping: {e}")
-    return html_redirect("/", token=token, extra_cookies=extra_cookies)
+    return html_redirect("/", token=token, extra_cookies=extra_cookies,
+                         secure=request_is_https(request))
 
 @app.get("/forgot-password")
 async def forgot_password_page(request: Request):
@@ -2129,17 +2170,29 @@ async def forgot_password(
     if not email_clean or "@" not in email_clean:
         return generic_ok
 
-    user = db.query(models.User).filter(models.User.email == email_clean).first()
-    if not user:
+    from backend.security import reset_email_throttle, trusted_base_url
+    if reset_email_throttle.is_blocked(email_clean):
         return generic_ok
+    reset_email_throttle.record(email_clean)
 
+    users = db.query(models.User).filter(
+        func.lower(models.User.email) == email_clean
+    ).all()
+    # Link host comes from an allowlist, never the request's Host header, so a
+    # forged header cannot put an attacker's domain into the reset email.
+    base = trusted_base_url(request)
+    for user in users:
+        _send_password_reset_email(db, user, base)
+    return generic_ok
+
+
+def _send_password_reset_email(db, user, base):
     try:
         raw_token = auth.create_password_reset_token(db, user.id)
     except Exception as e:
         print(f"[forgot_password] token create failed for user {user.id}: {e}")
-        return generic_ok
+        return
 
-    base = str(request.base_url).rstrip("/")
     reset_url = f"{base}/reset-password?token={raw_token}"
     subject = "Reset your PIRTDICA password"
     body_html = f"""
@@ -2164,8 +2217,6 @@ async def forgot_password(
             print(f"[forgot_password] send failed for user {user.id}: {err}")
     except Exception as e:
         print(f"[forgot_password] send exception for user {user.id}: {e}")
-
-    return generic_ok
 
 
 @app.get("/reset-password")
@@ -2197,11 +2248,13 @@ async def reset_password(
             "invalid": True,
         })
 
-    if len(password or "") < 6:
+    from backend.security import password_problem
+    pw_error = password_problem(password)
+    if pw_error:
         return templates.TemplateResponse("reset_password.html", {
             "request": request,
             "token": token,
-            "error": "Password must be at least 6 characters.",
+            "error": pw_error,
         })
     if password != confirm_password:
         return templates.TemplateResponse("reset_password.html", {
@@ -2217,8 +2270,16 @@ async def reset_password(
             "invalid": True,
         })
 
+    # Claim the token atomically before changing anything, so a link (or a
+    # replayed request) can only ever change the password once.
+    if not auth.claim_password_reset_token(db, record):
+        db.rollback()
+        return templates.TemplateResponse("reset_password.html", {
+            "request": request,
+            "invalid": True,
+        })
     user.password_hash = auth.hash_password(password)
-    auth.mark_password_reset_token_used(db, record)
+    db.commit()
 
     try:
         db.query(auth.UserSession).filter(auth.UserSession.user_id == user.id).delete()
@@ -4277,6 +4338,9 @@ async def api_dva():
 
 @app.get("/api/player-trend/{player_name}/{stat}")
 async def api_player_trend(player_name: str, stat: str, n: int = 10):
+    if len(player_name) > MAX_PLAYER_NAME_PARAM:
+        return {"error": "Player name is too long.", "status": "invalid_player", "games": []}
+    n = max(1, min(int(n), 100))
     stat_map = {
         'PTS': 'pts', 'REB': 'reb', 'AST': 'ast',
         'STL': 'stl', 'BLK': 'blk', 'FP': 'fp',
@@ -4305,6 +4369,9 @@ async def api_player_trend(player_name: str, stat: str, n: int = 10):
 async def api_player_shot_chart(player_name: str, league: str = "nba"):
     import unicodedata
     import re as re_mod
+
+    if len(player_name) > MAX_PLAYER_NAME_PARAM:
+        return {"error": "Player name is too long.", "zones": {}}
 
     def _ascii_key(name):
         from utils.name_normalize import normalize_player_name

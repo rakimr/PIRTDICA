@@ -1,3 +1,6 @@
+from html import escape as _escape
+
+
 def _base_template(content: str) -> str:
     return f"""<!DOCTYPE html>
 <html>
@@ -37,6 +40,7 @@ PIRTDICA Sports Co. &mdash; Competitive Fantasy Analytics<br>
 
 
 def welcome_email(username: str) -> tuple[str, str]:
+    username = _escape(str(username or ""))
     subject = "Welcome to PIRTDICA"
     content = f"""
 <h2>Welcome, {username}.</h2>
@@ -52,6 +56,7 @@ def welcome_email(username: str) -> tuple[str, str]:
 
 def contest_result_email(username: str, score: float, house_score: float,
                          beat_house: bool, rank: int = 0) -> tuple[str, str]:
+    username = _escape(str(username or ""))
     diff = abs(score - house_score)
     if beat_house:
         subject = f"You beat the house by {diff:.1f} FP"
@@ -82,6 +87,7 @@ def contest_result_email(username: str, score: float, house_score: float,
 
 
 def subscription_activated_email(username: str, plan_name: str, access_description: str) -> tuple[str, str]:
+    username = _escape(str(username or ""))
     subject = f"Your {plan_name} subscription is active"
     content = f"""
 <h2>Subscription Confirmed</h2>
@@ -99,6 +105,7 @@ def subscription_activated_email(username: str, plan_name: str, access_descripti
 
 def trial_started_email(username: str, plan_name: str, access_description: str,
                         trial_end_str: str, price_str: str) -> tuple[str, str]:
+    username = _escape(str(username or ""))
     subject = f"Your {plan_name} free trial has started"
     content = f"""
 <h2>Free Trial Started</h2>
@@ -117,6 +124,7 @@ def trial_started_email(username: str, plan_name: str, access_description: str,
 def rank_change_email(username: str, old_mmr: int, new_mmr: int,
                       mmr_change: int, division: str,
                       promoted: bool = False) -> tuple[str, str]:
+    username = _escape(str(username or ""))
     if promoted:
         subject = f"Promoted to {division}"
         content = f"""

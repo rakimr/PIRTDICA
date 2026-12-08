@@ -7,12 +7,12 @@
     <meta name="description" content="PIRTDICA Sports Co. — Basketball Analysis">
     <meta property="og:title" content="PIRTDICA Sports Co. — Basketball Analysis">
     <meta property="og:description" content="Advanced basketball analytics and competitive fantasy sports.">
-    <meta property="og:image" content="{{ request.url_for('static', path='images/pirtdica_logo.png') }}?v={{ brand_asset_version }}">
+    <meta property="og:image" content="{{ trusted_base_url(request) }}/static/images/pirtdica_logo.png?v={{ brand_asset_version }}">
     <meta property="og:type" content="website">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="PIRTDICA Sports Co. — Basketball Analysis">
     <meta name="twitter:description" content="Advanced basketball analytics and competitive fantasy sports.">
-    <meta name="twitter:image" content="{{ request.url_for('static', path='images/pirtdica_logo.png') }}?v={{ brand_asset_version }}">
+    <meta name="twitter:image" content="{{ trusted_base_url(request) }}/static/images/pirtdica_logo.png?v={{ brand_asset_version }}">
     <link rel="icon" type="image/png" href="/static/favicon.png?v={{ brand_asset_version }}">
     <link rel="stylesheet" href="/static/css/style.css?v={{ style_css_version }}">
     <link rel="preconnect" href="https://fonts.googleapis.com">

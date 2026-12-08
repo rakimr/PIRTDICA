@@ -48,6 +48,21 @@ def consume_password_reset_token(db: Session, raw_token: str):
     return record
 
 
+def claim_password_reset_token(db: Session, record) -> bool:
+    """Atomically mark a reset token used. Returns False if another request
+    already used it (or it expired), so one link can never be replayed — even
+    by two requests racing at the same moment. Does not commit; the caller
+    commits together with the password change."""
+    from backend.models import PasswordResetToken
+    now = datetime.utcnow()
+    claimed = db.query(PasswordResetToken).filter(
+        PasswordResetToken.id == record.id,
+        PasswordResetToken.used_at.is_(None),
+        PasswordResetToken.expires_at > now,
+    ).update({"used_at": now}, synchronize_session=False)
+    return claimed == 1
+
+
 def mark_password_reset_token_used(db: Session, record) -> None:
     record.used_at = datetime.utcnow()
     db.commit()
