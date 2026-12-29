@@ -141,6 +141,8 @@ else
 fi
 
 if kill -0 "$WEB_PID" 2>/dev/null; then
+    # Restore saved inputs only after the web tier is available. No NBA HTTP here.
+    timeout 30 python -u refresh_nba_snapshot.py --restore-only || echo "NBA restore failed; retaining local cache"
     start_bg "chart_refresh"     "scheduler_charts.py"
     start_bg "pregame_refresh"   "scheduler_pregame.py"
     start_bg "postgame_pipeline" "scheduler_postgame.py"

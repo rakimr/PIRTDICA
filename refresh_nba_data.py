@@ -12,9 +12,7 @@ from datetime import datetime
 
 SCRAPERS = [
     ("scrape_nba_gamelogs.py", "NBA Game Logs (Volatility)", 1800),
-    ("scrape_shot_zones.py", "Shot Zones, Creation, Hustle & Tracking Stats", 600),
-    ("scrape_team_defense_zones.py", "Team Defensive Shot Zones", 300),
-    ("scrape_play_types.py", "Team Play Type Schemes (Synergy)", 600),
+    ("refresh_nba_snapshot.py", "Validated NBA player and team inputs", 420),
     ("scrape_measurements.py", "Player Physical Measurements (Basketball Reference)", 300),
 ]
 

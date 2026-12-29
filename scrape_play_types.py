@@ -189,6 +189,7 @@ def scrape_play_types():
 
     conn.close()
 
-if __name__ == "__main__":
-    print("Scraping NBA Synergy play type data...")
-    scrape_play_types()
+if __name__ == '__main__':
+    # Standalone writes must pass the same all-feed gate as the daily job.
+    from refresh_nba_snapshot import main as protected_refresh
+    raise SystemExit(protected_refresh())

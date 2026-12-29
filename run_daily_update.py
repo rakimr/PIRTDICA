@@ -7,9 +7,7 @@ from datetime import datetime
 
 NBA_COM_SCRIPTS = {
     "scrape_nba_gamelogs.py",
-    "scrape_shot_zones.py",
-    "scrape_team_defense_zones.py",
-    "scrape_play_types.py",
+    "refresh_nba_snapshot.py",
 }
 
 SCRIPTS = [
@@ -29,9 +27,7 @@ SCRIPTS = [
     ("etl_referee_stats_agg.py", "Referee Stats Aggregation"),
     ("etl_game_foul_environment.py", "Game Foul Environment"),
     ("detect_rotation_changes.py", "Rotation Detection"),
-    ("scrape_shot_zones.py", "Shot Zones, Creation, Hustle & Tracking Stats"),
-    ("scrape_team_defense_zones.py", "Team Defensive Shot Zones"),
-    ("scrape_play_types.py", "Team Play Type Schemes (Synergy)"),
+    ("refresh_nba_snapshot.py", "Validated NBA player and team inputs"),
     ("scrape_measurements.py", "Player Physical Measurements"),
     ("build_player_archetypes.py", "Player Archetype Classification"),
     ("build_dva.py", "Defense vs Archetype (DVA)"),
@@ -132,7 +128,7 @@ def main():
         circuit_info = get_circuit_info()
         if circuit_info and circuit_info.get('tripped'):
             print(f"\nCIRCUIT BREAKER: NBA.com was unreachable (tripped by: {circuit_info.get('tripped_by', 'unknown')})")
-            print("All subsequent NBA.com calls used cached data.")
+            print("The protected NBA player/team refresh runs independently of this circuit.")
 
         print("\n" + "="*50)
         print(f"Daily Update Complete: {success_count} succeeded, {fail_count} failed")

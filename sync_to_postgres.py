@@ -3,6 +3,7 @@ import sys
 import sqlite3
 import pandas as pd
 from sqlalchemy import text
+from utils.nba_snapshot import KEYS as PROTECTED_NBA_FEEDS
 from utils.db_connection import create_runtime_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -230,6 +231,9 @@ def sync_csv(csv_path, pg_table):
 
 
 def sync_sqlite_table(sqlite_table, pg_table):
+    if sqlite_table in PROTECTED_NBA_FEEDS or pg_table.removesuffix('_live') in PROTECTED_NBA_FEEDS:
+        print(f"  PROTECTED: {sqlite_table} is published only by refresh_nba_snapshot.py")
+        return 0
     if not os.path.exists(SQLITE_DB):
         print(f"  SKIP: {SQLITE_DB} not found")
         return 0
@@ -425,7 +429,8 @@ def main():
 
     print("\n--- SQLite Tables ---")
     for sqlite_table, pg_table in SQLITE_TABLE_MAP.items():
-        total_rows += sync_sqlite_table(sqlite_table, pg_table)
+        if sqlite_table not in PROTECTED_NBA_FEEDS:
+            total_rows += sync_sqlite_table(sqlite_table, pg_table)
 
     if SUPABASE_URL:
         print("\n--- Platform Tables (Local PG -> Supabase) ---")

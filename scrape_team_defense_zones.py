@@ -94,6 +94,10 @@ def scrape_team_defense_shot_zones():
     
     print(f"  Got data for {len(raw)} teams")
 
+    return transform_team_defense(raw)
+
+
+def transform_team_defense(raw):
     flat_cols = []
     for c in raw.columns:
         if isinstance(c, tuple):
@@ -227,4 +231,6 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    # Standalone writes must pass the same all-feed gate as the daily job.
+    from refresh_nba_snapshot import main as protected_refresh
+    raise SystemExit(protected_refresh())

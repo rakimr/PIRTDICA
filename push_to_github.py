@@ -78,6 +78,14 @@ SOURCE_CODE_FILES = [
     "utils/espn_fetch.py",
     "scrape_bref_gamelogs.py",
     "refresh_nba_data.py",
+    "refresh_nba_snapshot.py",
+    "utils/nba_snapshot.py",
+    "utils/nba_collection.py",
+    "utils/archetype_inputs.py",
+    "scripts/collect_archetype_nba_inputs.py",
+    "data/nba_20261229.json.gz",
+    "migrations/protect_nba_feeds.sql",
+    "tests/test_nba_snapshot.py",
     "scrape_nba_gamelogs.py",
     "build_player_archetypes.py",
     "calculate_dva.py",
@@ -280,7 +288,7 @@ def main():
 
     def _make_blob(filepath):
         full = os.path.join(cwd, filepath)
-        is_binary = filepath.endswith(('.png', '.jpg', '.jpeg', '.gif', '.ico', '.woff', '.woff2', '.ttf'))
+        is_binary = filepath.endswith(('.png', '.jpg', '.jpeg', '.gif', '.ico', '.woff', '.woff2', '.ttf', '.gz'))
         with open(full, 'rb') as f:
             content = f.read()
         blob_sha = create_blob_with_timeout(content, is_binary=is_binary)
