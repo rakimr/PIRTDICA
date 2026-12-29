@@ -122,98 +122,70 @@ STAT_LOG_COL = {
 }
 
 
-def _get_recent_games(player_name, stat, n=5):
+def _get_recent_games(player_name, stat, n=5, game_date=None, phase=None):
+    """Read box scores independently of the recommendation export."""
     import sqlite3
-    try:
-        conn = sqlite3.connect("dfs_nba.db")
-        col = STAT_LOG_COL.get(stat, stat.lower())
-        cols = [r[1] for r in conn.execute("PRAGMA table_info(player_game_logs)").fetchall()]
-        has_phase = 'season_type' in cols
-        sel = f"SELECT game_date, matchup, {col}, min{', season_type' if has_phase else ''} " \
-              f"FROM player_game_logs WHERE player_name = ? ORDER BY game_date DESC LIMIT ?"
-        rows = conn.execute(sel, (player_name, n)).fetchall()
-
-        playoff_seq = {}
-        if has_phase:
-            playoff_dates = conn.execute(
-                "SELECT game_date FROM player_game_logs "
-                "WHERE player_name = ? AND season_type = 'PLAYOFF' "
-                "ORDER BY game_date ASC",
-                (player_name,)
-            ).fetchall()
-            for idx, (gd,) in enumerate(playoff_dates, start=1):
-                playoff_seq[gd] = idx
-        conn.close()
-        out = []
-        for r in rows:
-            phase = (r[4] if has_phase else 'REGULAR') or 'REGULAR'
-            if phase == 'PLAYOFF':
-                gnum = playoff_seq.get(r[0])
-                tag = f'[PLAYOFF G{gnum}]' if gnum else '[PLAYOFF]'
-            else:
-                tag = '[REG]'
-            mu = r[1] or ''
-            out.append({
-                'date': r[0],
-                'matchup': f"{tag} {mu}".strip(),
-                'val': r[2],
-                'min': r[3],
-                'phase': phase,
-            })
-        return out
-    except Exception:
-        return []
-
-
-def _get_regular_season_min_avg(player_name, last_n=20):
-    """Average minutes across the player's most recent N regular-season games."""
-    import sqlite3
-    try:
-        conn = sqlite3.connect("dfs_nba.db")
-        cols = [r[1] for r in conn.execute("PRAGMA table_info(player_game_logs)").fetchall()]
-        if 'season_type' in cols:
-            rows = conn.execute(
-                "SELECT min FROM player_game_logs "
-                "WHERE player_name = ? AND season_type = 'REGULAR' "
-                "ORDER BY game_date DESC LIMIT ?",
-                (player_name, last_n)
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT min FROM player_game_logs "
-                "WHERE player_name = ? "
-                "ORDER BY game_date DESC LIMIT ?",
-                (player_name, last_n)
-            ).fetchall()
-        conn.close()
-        vals = [r[0] for r in rows if r[0] is not None]
-        if not vals:
-            return None
-        return round(sum(vals) / len(vals), 1)
-    except Exception:
-        return None
-
-
-def _get_playoff_recent_games(player_name, stat, n=5):
-    """Return only PLAYOFF games for the player, most recent first."""
-    import sqlite3
-    try:
-        conn = sqlite3.connect("dfs_nba.db")
-        col = STAT_LOG_COL.get(stat, stat.lower())
-        cols = [r[1] for r in conn.execute("PRAGMA table_info(player_game_logs)").fetchall()]
-        if 'season_type' not in cols:
-            conn.close()
+    from contextlib import closing
+    from utils.nba_form import appearances, slate_bounds
+    from utils.player_name_key import nba_player_name_key
+    col = STAT_LOG_COL[stat.upper()]
+    start, end = slate_bounds(game_date)
+    with closing(sqlite3.connect('dfs_nba.db')) as conn:
+        key = nba_player_name_key(player_name)
+        names = [r[0] for r in conn.execute(
+            'SELECT DISTINCT player_name FROM player_game_logs WHERE game_date>=? AND game_date<?',
+            (start, end)) if nba_player_name_key(r[0]) == key]
+        if not names:
             return []
-        rows = conn.execute(
-            f"SELECT game_date, matchup, {col}, min FROM player_game_logs "
-            f"WHERE player_name = ? AND season_type = 'PLAYOFF' "
-            f"ORDER BY game_date DESC LIMIT ?",
-            (player_name, n)
-        ).fetchall()
-        conn.close()
-        return [{'date': r[0], 'matchup': r[1] or '', 'val': r[2], 'min': r[3]} for r in rows]
-    except Exception:
-        return []
+        fields = {r[1] for r in conn.execute('PRAGMA table_info(player_game_logs)')}
+        extra = ', season_type' if 'season_type' in fields else ''
+        placeholders = ','.join('?' for _ in names)
+        frame = pd.read_sql_query(
+            f'SELECT game_date, matchup, {col} AS val, min{extra} FROM player_game_logs '
+            f'WHERE player_name IN ({placeholders}) AND game_date>=? AND game_date<? AND min>0',
+            conn, params=(*names, start, end))
+    games = appearances(frame, end)
+    if phase:
+        games = games[games.season_type == phase]
+    seq = int((games.season_type == 'PLAYOFF').sum())
+    out = []
+    for g in games.head(n).itertuples():
+        if pd.isna(g.val):
+            break
+        tag = '[REG]'
+        if g.season_type == 'PLAYOFF':
+            tag = f'[PLAYOFF G{seq}]'
+            seq -= 1
+        out.append({'date': g.game_date, 'matchup': f"{tag} {g.matchup or ''}".strip(),
+                    'val': g.val, 'min': g.min, 'phase': g.season_type})
+    return out
+
+
+def _five_average(games):
+    return round(sum(g['val'] for g in games[:5]) / 5, 1) if len(games) >= 5 else None
+
+
+def _get_regular_season_min_avg(player_name, last_n=20, game_date=None):
+    games = _get_recent_games(player_name, 'PTS', last_n, game_date, 'REGULAR')
+    return round(sum(g['min'] for g in games) / len(games), 1) if games else None
+
+
+def _verified_analysis(text, player, stat, game_date):
+    """Render five-game facts from actual appearances, never generated prose."""
+    import re
+    games = _get_recent_games(player, stat, game_date=game_date)
+    avg = _five_average(games)
+    if avg is None:
+        raise ValueError(f'Cannot verify recent form for {player} {stat}')
+    marker = re.compile(r'\b(?:(?:last|past|previous|recent)[\s–—-]*(?:five|5)|(?:five|5)[\s–—-]*game|L5)\b', re.I)
+    paragraphs = []
+    for paragraph in text.split('\n\n'):
+        kept = [s for s in re.split(r'(?<=[.!?])\s+', paragraph) if not marker.search(s)]
+        if kept:
+            paragraphs.append(' '.join(kept))
+    values = ', '.join(f"{g['val']:g}" for g in games)
+    paragraphs.append(f"Last five appearances (most recent first): {values} {stat}. Average: {avg:.1f} {stat} per game.")
+    return '\n\n'.join(paragraphs)
 
 
 def _get_matchup_history(player_name, opponent, game_date=None):
@@ -260,9 +232,9 @@ def _get_matchup_history(player_name, opponent, game_date=None):
                         "SELECT pts, reb, ast, fp, min, game_date FROM player_game_logs "
                         "WHERE player_name = ? AND season_type = 'PLAYOFF' "
                         "AND (matchup LIKE ? OR matchup LIKE ?) "
-                        "AND game_date >= ? "
+                        "AND game_date >= ? AND game_date < ? AND min > 0 "
                         "ORDER BY game_date DESC",
-                        (player_name, f"% vs. {opponent}", f"% @ {opponent}", str(series_start))
+                        (player_name, f"% vs. {opponent}", f"% @ {opponent}", str(series_start), str(game_date or date.today()))
                     ).fetchall()
                 else:
                     srows = conn.execute(
@@ -358,7 +330,6 @@ def build_analysis_text_template(row, dfs_df, game_date=None):
     dva_edge = _safe_float(row.get('dva_edge', 0))
     dvp_edge = _safe_float(row.get('dvp_edge', 0))
     hit_rate = _safe_float(row.get('hit_rate', 0))
-    last5_avg = _safe_float(row.get('last5_avg', 0))
     cv = _safe_float(row.get('cv', 0))
     recommendation = row.get('recommendation', '')
     projection_factors = row.get('projection_factors', '')
@@ -373,7 +344,8 @@ def build_analysis_text_template(row, dfs_df, game_date=None):
 
     dfs_row = dfs_df[dfs_df['player_name'] == player]
     salary = int(dfs_row.iloc[0]['salary']) if len(dfs_row) else int(_safe_float(row.get('salary', 0)))
-    implied_total = float(dfs_row.iloc[0].get('implied_total', 0)) if len(dfs_row) else 0
+    implied_total = _safe_float(row.get('implied_team_total')) or (
+        _safe_float(dfs_row.iloc[0].get('implied_total')) if len(dfs_row) else 0)
 
     template_team_is_b2b = False
     template_load_mgmt = False
@@ -388,7 +360,8 @@ def build_analysis_text_template(row, dfs_df, game_date=None):
         except Exception:
             template_load_mgmt = False
 
-    recent_games = _get_recent_games(player, stat)
+    recent_games = _get_recent_games(player, stat, game_date=game_date)
+    last5_avg = _five_average(recent_games)
     matchup_hist = _get_matchup_history(player, opponent, game_date=game_date)
     factors = _parse_factors(projection_factors)
 
@@ -417,7 +390,7 @@ def build_analysis_text_template(row, dfs_df, game_date=None):
             opener = f"The market has {player} set at {book_line} {stat_label} tonight, and the data tells an interesting story."
 
         recent_line = f"{opener} In his last three games: {', '.join(game_strs)}."
-        if last5_avg > 0:
+        if last5_avg is not None:
             trend_word = "up" if trending_up else "down"
             recent_line += f" His 5-game rolling average sits at {last5_avg:.1f}, trending {trend_word} from his season mark of {player_avg:.1f}."
         paragraphs.append(recent_line)
@@ -657,7 +630,6 @@ def _build_pick_context(row, dfs_df, game_date=None):
     dva_edge = _safe_float(row.get('dva_edge', 0))
     dvp_edge = _safe_float(row.get('dvp_edge', 0))
     hit_rate = _safe_float(row.get('hit_rate', 0))
-    last5_avg = _safe_float(row.get('last5_avg', 0))
     cv = _safe_float(row.get('cv', 0))
     recommendation = row.get('recommendation', '')
     projected_min = _safe_float(row.get('projected_min', 0))
@@ -691,7 +663,8 @@ def _build_pick_context(row, dfs_df, game_date=None):
 
     dfs_row = dfs_df[dfs_df['player_name'] == player]
     salary = int(dfs_row.iloc[0]['salary']) if len(dfs_row) else int(_safe_float(row.get('salary', 0)))
-    implied_total = float(dfs_row.iloc[0].get('implied_total', 0)) if len(dfs_row) else 0
+    implied_total = _safe_float(row.get('implied_team_total')) or (
+        _safe_float(dfs_row.iloc[0].get('implied_total')) if len(dfs_row) else 0)
 
     team_is_b2b = False
     team_is_3in4 = False
@@ -713,7 +686,8 @@ def _build_pick_context(row, dfs_df, game_date=None):
         rad = _r.get('rest_advantage_days')
         rest_diff = int(rad) if rad is not None and not pd.isna(rad) else None
 
-    recent_games = _get_recent_games(player, stat)
+    recent_games = _get_recent_games(player, stat, game_date=game_date)
+    last5_avg = _five_average(recent_games)
     matchup_hist = _get_matchup_history(player, opponent, game_date=game_date)
 
     game_label = build_game_label(player, team, opponent, dfs_df)
@@ -733,7 +707,7 @@ def _build_pick_context(row, dfs_df, game_date=None):
         'dva_edge': round(dva_edge, 2),
         'dvp_edge': round(dvp_edge, 2),
         'hit_rate': round(hit_rate, 1),
-        'last5_avg': round(last5_avg, 1),
+        'last5_avg': last5_avg,
         'cv': round(cv, 3),
         'call': call,
         'projected_min': round(projected_min, 1),
@@ -999,40 +973,6 @@ The model's shot-zone adjustment adds **+1.4 PTS** to his baseline before any us
 
 **The Call: OVER 26.5 PTS** // We project Edwards at 28.9 points tonight (+9.1% edge vs. the book). Composite score: 68.4.
 """
-
-
-def _get_playoff_summary(player_name, stat):
-    """Aggregate stats for a player's playoff games this postseason."""
-    import sqlite3
-    try:
-        conn = sqlite3.connect("dfs_nba.db")
-        col = STAT_LOG_COL.get(stat, stat.lower())
-        cols = [r[1] for r in conn.execute("PRAGMA table_info(player_game_logs)").fetchall()]
-        if 'season_type' not in cols:
-            conn.close()
-            return None
-        rows = conn.execute(
-            f"SELECT {col}, min, game_date FROM player_game_logs "
-            f"WHERE player_name = ? AND season_type = 'PLAYOFF' "
-            f"ORDER BY game_date DESC",
-            (player_name,)
-        ).fetchall()
-        conn.close()
-        if not rows:
-            return None
-        vals = [r[0] for r in rows if r[0] is not None]
-        mins = [r[1] for r in rows if r[1] is not None]
-        if not vals:
-            return None
-        return {
-            'games': len(rows),
-            'avg': round(sum(vals) / len(vals), 1),
-            'min_avg': round(sum(mins) / len(mins), 1) if mins else 0,
-            'last_min': mins[0] if mins else 0,
-            'last_val': vals[0] if vals else 0,
-        }
-    except Exception:
-        return None
 
 
 def _load_briefing_enrichment_caches():
@@ -1500,7 +1440,8 @@ def _build_full_slate_briefing(props_df, dfs_df, game_date=None):
         game_label = build_game_label(player, team, opponent, dfs_df)
 
         dfs_row = dfs_df[dfs_df['player_name'] == player]
-        implied_total = float(dfs_row.iloc[0].get('implied_total', 0)) if len(dfs_row) else 0
+        implied_total = _safe_float(row.get('implied_team_total')) or (
+            _safe_float(dfs_row.iloc[0].get('implied_total')) if len(dfs_row) else 0)
 
         out_summary = []
         raw_out = row.get('out_player_details', '')
@@ -1540,7 +1481,6 @@ def _build_full_slate_briefing(props_df, dfs_df, game_date=None):
             'book_line': _safe_float(row.get('book_line', 0)),
             'projected_value': round(_safe_float(row.get('projected_value', 0)), 1),
             'player_avg': round(_safe_float(row.get('player_avg', 0)), 1),
-            'last5_avg': round(_safe_float(row.get('last5_avg', 0)), 1),
             'vs_book_edge': round(_safe_float(row.get('vs_book_edge', 0)), 1),
             'dva_edge': round(_safe_float(row.get('dva_edge', 0)), 2),
             'dvp_edge': round(_safe_float(row.get('dvp_edge', 0)), 2),
@@ -1597,7 +1537,8 @@ def _build_full_slate_briefing(props_df, dfs_df, game_date=None):
         except Exception as _enr_err:
             print(f"[brief] enrichment for {player}/{stat}: {_enr_err}")
 
-        recent = _get_recent_games(player, stat)
+        recent = _get_recent_games(player, stat, game_date=game_date)
+        entry['last5_avg'] = _five_average(recent)
         if recent:
             entry['recent_games'] = [
                 {'date': g['date'], 'vs': g['matchup'], 'val': g['val'], 'min': g['min']}
@@ -1608,14 +1549,18 @@ def _build_full_slate_briefing(props_df, dfs_df, game_date=None):
                 entry['recent_includes_playoff'] = playoff_in_recent
 
         if playoff_mode:
-            po_summary = _get_playoff_summary(player, stat)
-            if po_summary:
+            postseason = _get_recent_games(player, stat, 100, game_date, 'PLAYOFF')
+            if postseason:
+                po_summary = {'games': len(postseason),
+                              'avg': round(sum(g['val'] for g in postseason) / len(postseason), 1),
+                              'min_avg': round(sum(g['min'] for g in postseason) / len(postseason), 1),
+                              'last_min': postseason[0]['min'], 'last_val': postseason[0]['val']}
                 entry['playoff_avg'] = po_summary['avg']
                 entry['playoff_games_count'] = po_summary['games']
                 entry['playoff_min_avg'] = po_summary['min_avg']
                 entry['playoff_last_min'] = po_summary['last_min']
                 entry['playoff_last_val'] = po_summary['last_val']
-                po_recent = _get_playoff_recent_games(player, stat, n=8)
+                po_recent = postseason[:8]
                 if po_recent:
                     entry['playoff_game_log'] = [
                         {'date': g['date'], 'vs': g['matchup'], 'val': g['val'], 'min': g['min']}
@@ -1641,7 +1586,7 @@ def _build_full_slate_briefing(props_df, dfs_df, game_date=None):
             }
             entry['series_minutes_trend'] = s['min_trend']
 
-            season_min_avg = _get_regular_season_min_avg(player)
+            season_min_avg = _get_regular_season_min_avg(player, game_date=game_date)
             if season_min_avg is not None:
                 role_delta = round(s['min_avg'] - season_min_avg, 1)
                 if role_delta >= 5:
@@ -1876,7 +1821,8 @@ Reasoning rules in playoff mode:
 6. Single-elimination Play-In games carry full intensity — treat their data the same as Playoff games.
 """
 
-    system_prompt = """You are an elite NBA DFS analyst for PIRTDICA SPORTS CO. You are given the FULL slate data with projections, matchup edges, usage context, injury impacts, game environments, and recent form.
+    system_prompt = """Do not write last-five claims. The publisher appends verified five-game results separately.
+You are an elite NBA DFS analyst for PIRTDICA SPORTS CO. You are given the FULL slate data with projections, matchup edges, usage context, injury impacts, game environments, and recent form.
 
 You are competing directly against the sharpest analysts at FanDuel who set these player prop lines. These are highly prepared, well-resourced professionals backed by Vegas-caliber modeling. Your edge comes from identifying situations their models undervalue: usage redistribution cascades from injuries, emerging role changes, archetype-matchup exploits, and game environment convergences that mass-market lines are slow to price in. Respect the lines. Only attack when you have genuine conviction backed by multiple converging signals.
 
@@ -2229,7 +2175,8 @@ def build_analysis_claude(high_rows, dfs_df, best_available=False, game_date=Non
     slate_context = _build_slate_context(dfs_df, high_rows)
     picks_json = json.dumps(pick_contexts, indent=2, default=str)
 
-    system_prompt = """You are a sharp NBA DFS analyst writing for PIRTDICA SPORTS CO., a competitive fantasy sports platform. Your audience is sportsbook bettors looking for HIGH confidence prop picks.
+    system_prompt = """Do not write last-five claims. The publisher appends verified five-game results separately.
+You are a sharp NBA DFS analyst writing for PIRTDICA SPORTS CO., a competitive fantasy sports platform. Your audience is sportsbook bettors looking for HIGH confidence prop picks.
 
 You are competing directly against the sharpest analysts at FanDuel who set these player prop lines. These are highly prepared, well-resourced professionals backed by Vegas-caliber modeling. Your edge comes from identifying situations their models undervalue: usage redistribution cascades from injuries, emerging role changes, archetype-matchup exploits, and game environment convergences that mass-market lines are slow to price in. Respect the lines. Only attack when you have genuine conviction backed by multiple converging signals.
 
@@ -2437,6 +2384,17 @@ def generate_article(target_date=None):
         print(f"  Slate game count: using odds table ({slate_game_count}) over dfs-derived ({game_count}).")
         game_count = slate_game_count
 
+    # Never use a stale export to qualify a pick, even if its narrative can be repaired.
+    for row in props.itertuples():
+        if str(row.confidence).upper() != 'HIGH':
+            continue
+        actual = _five_average(_get_recent_games(row.player, row.stat, game_date=target_date))
+        if (actual is None or actual != getattr(row, 'last5_avg', None)
+                or (not is_playoff_window_active(target_date) and
+                    str(getattr(row, 'playoff_weight_applied', False)).lower() == 'true')):
+            print(f'Unverified HIGH input for {row.player} {row.stat}; rerun recommendations before publishing.')
+            return False
+
     high = props[props['confidence'].astype(str).str.upper() == 'HIGH'].copy()
     if high.empty:
         print(f"No model-HIGH recommendations for {target_date}; saving a zero-pick article.")
@@ -2529,6 +2487,9 @@ def generate_article(target_date=None):
                 'opponent': row.get('opponent', ''),
                 'analysis': analysis_text,
             })
+
+    for item in analysis_data:
+        item['analysis'] = _verified_analysis(item['analysis'], item['player'], item['stat'], target_date)
 
     header_player_data = []
     seen_header = set()

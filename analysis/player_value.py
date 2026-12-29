@@ -15,6 +15,7 @@ from pathlib import Path
 from utils.timezone import get_eastern_date_str
 from utils.player_name_key import nba_player_name_key
 from utils.player_rows import collapse_player_alias_rows
+from utils.nba_form import appearances
 from utils.current_nba_teams import normalize_nba_team
 
 
@@ -815,12 +816,15 @@ def _load_game_logs_for_confidence():
         conn = sqlite3.connect(get_db_path())
         cols = [r[1] for r in conn.execute("PRAGMA table_info(player_game_logs)").fetchall()]
         sel_cols = "player_name, game_date, pts, reb, ast, stl, blk"
+        if 'min' in cols:
+            sel_cols += ", min"
         if 'season_type' in cols:
             sel_cols += ", season_type"
         logs = pd.read_sql(f"SELECT {sel_cols} FROM player_game_logs ORDER BY game_date DESC", conn)
         conn.close()
         if 'season_type' not in logs.columns:
-            logs['season_type'] = 'REGULAR'
+            from utils.season_phase import classify_game_date
+            logs['season_type'] = logs.game_date.map(classify_game_date)
         identity_columns = ['game_date'] + (
             ['season_type'] if 'season_type' in logs.columns else []
         )
@@ -837,7 +841,7 @@ def _load_game_logs_for_confidence():
 
 def _evaluate_prop_confidence(player_name, stat_key, book_line, player_avg, game_logs_df, recommendation='OVER',
                               dva_diff=0, dvp_diff=0, usage_boost=0, opportunity_spike=False,
-                              implied_team_total=None):
+                              implied_team_total=None, slate_date=None):
     """Evaluate confidence for a prop pick based on hit rate, variance, trend, sample size,
     recent form vs line, matchup alignment, implied team total, and signal consistency.
 
@@ -860,15 +864,21 @@ def _evaluate_prop_confidence(player_name, stat_key, book_line, player_avg, game
         return {'hit_rate': None, 'cv': None, 'last5_avg': None, 'confidence': 'LOW',
                 'confidence_reasons': ['No game log data'], 'gate_failures': {'no_data': True}}
 
-    pl = player_logs.dropna(subset=[col]).copy()
+    pl = appearances(player_logs, slate_date)
+    recent = pl.head(5)[col]
+    last5_avg = round(float(recent.mean()), 1) if len(recent) == 5 and recent.notna().all() else None
+    pl = pl.dropna(subset=[col])
     stat_values = pl[col]
     fail_reasons = []
     support_reasons = []
     gate_failures = {}
 
+    if last5_avg is None:
+        return {'hit_rate': None, 'cv': None, 'last5_avg': None, 'confidence': 'LOW',
+                'confidence_reasons': ['Missing five verified appearances'], 'gate_failures': {'small_sample': True}}
     if len(stat_values) < 15:
         fail_reasons.append(f'Small sample ({len(stat_values)} games < 15)')
-        return {'hit_rate': None, 'cv': None, 'last5_avg': None, 'confidence': 'LOW',
+        return {'hit_rate': None, 'cv': None, 'last5_avg': last5_avg, 'confidence': 'LOW',
                 'confidence_reasons': fail_reasons, 'gate_failures': {'small_sample': True}}
 
     PLAYOFF_WEIGHT = 2.5
@@ -915,17 +925,10 @@ def _evaluate_prop_confidence(player_name, stat_key, book_line, player_avg, game
         var = float(((v_arr - avg) ** 2 * w_arr).sum() / total_w)
         std = var ** 0.5
         cv = round(std / avg, 2) if avg > 0 else 99.0
-        po_vals = pl[playoff_mask][col].head(5)
-        if len(po_vals) >= 2:
-            last5_avg = round(po_vals.mean(), 1)
-            support_reasons.append(f'Playoff-weighted last{len(po_vals)} {last5_avg}')
-        else:
-            last5_avg = round(stat_values.head(5).mean(), 1)
     else:
         hit_rate = unweighted_hit_rate
         avg = unweighted_avg
         cv = unweighted_cv
-        last5_avg = last5_unweighted_avg
 
     if hit_rate < 58:
         fail_reasons.append(f'Hit rate {hit_rate}% < 58%')
@@ -2783,7 +2786,8 @@ def get_prop_recommendations(players_df, dvp_df, per100_df, dva_df=None):
                 itt = game_env.get('implied_team_total')
                 conf = _evaluate_prop_confidence(player_name, stat_key, book_line, player_avg, game_logs_df, recommendation,
                                                 dva_diff=dva_diff, dvp_diff=dvp_diff, usage_boost=usage_boost_val,
-                                                opportunity_spike=opp_spike, implied_team_total=itt)
+                                                opportunity_spike=opp_spike, implied_team_total=itt,
+                                                slate_date=book.get("game_date") if book else None)
                 if (player_stats_row.get('stats_basis') == 'prior_season'
                         or player_stats_row.get('usage_basis') == 'prior_season'):
                     conf['confidence'] = 'LOW'
