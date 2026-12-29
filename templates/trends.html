@@ -310,7 +310,7 @@
                         data-headshot="{{ player_headshot_url(p.player_name, league|default('nba')) }}">
                         <td class="col-pos"><span class="pos-badge">{{ p.get('true_position', '') }}</span></td>
                         <td class="col-name">
-                            <span class="player-name-link" role="button" tabindex="0" onclick="openExplorerShotChart('{{ p.player_name }}', event)" title="View shot chart">{{ p.player_name|player_name(league|default('nba'), 'md') }}</span>
+                            <span class="player-name-link" role="button" tabindex="0" onclick="openExplorerShotChart(this.closest('tr').dataset.name, event)" title="View shot chart">{{ p.player_name|player_name(league|default('nba'), 'md') }}</span>
                         </td>
                         <td>
                             {% if p.get('injury_status') == 'OUT' %}
@@ -450,7 +450,12 @@
                         <td>{{ '%.1f'|format(prop.player_avg) if prop.player_avg is not none and prop.player_avg == prop.player_avg else '—' }}</td>
                         <td><strong>{{ prop.projected_value if prop.projected_value is defined and prop.projected_value is not none and prop.projected_value == prop.projected_value else prop.adjusted_avg }}</strong></td>
                         <td>{{ prop.book_line if prop.book_line is not none and prop.book_line == prop.book_line else '—' }}</td>
-                        <td class="{% if prop.vs_book_edge is not none and prop.vs_book_edge == prop.vs_book_edge %}{% if prop.vs_book_edge > 15 %}fp-positive{% elif prop.vs_book_edge < -15 %}fp-negative{% else %}fp-neutral{% endif %}{% endif %}">{{ '%+.1f'|format(prop.vs_book_edge) if prop.vs_book_edge is not none and prop.vs_book_edge == prop.vs_book_edge else '—' }}</td>
+                        {% set edge = prop.vs_book_edge %}
+                        {% if edge is number and edge == edge %}
+                        <td class="{{ 'fp-positive' if edge > 0 else 'fp-negative' if edge < 0 else 'fp-neutral' }}">{{ '%+.1f'|format(edge) }}</td>
+                        {% else %}
+                        <td class="fp-neutral">—</td>
+                        {% endif %}
                         <td>{% if prop.confidence is defined %}<span class="prop-conf-badge prop-conf-{{ prop.confidence|lower }}">{% if prop.hit_rate is defined and prop.hit_rate is not none and prop.hit_rate == prop.hit_rate %}{{ prop.hit_rate }}%{% else %}—{% endif %}</span>{% else %}—{% endif %}</td>
                         <td class="{% if prop.recommendation == 'OVER' %}over-cell{% else %}under-cell{% endif %}">{{ prop.recommendation }}</td>
                         <td class="trend-btn-cell"><button class="trend-analysis-btn" data-player="{{ prop.player }}" data-stat="{{ prop.stat }}" data-line="{{ prop.book_line if prop.book_line is not none and prop.book_line == prop.book_line else '' }}" data-call="{{ prop.recommendation }}" title="View trend">
