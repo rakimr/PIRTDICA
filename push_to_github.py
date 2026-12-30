@@ -37,6 +37,18 @@ def _find_article_headers():
             + glob.glob("static/images/wnba_article_header_*.png"))
 
 SOURCE_CODE_FILES = [
+    "scrape_game_odds.py",
+    "scrape_player_props.py",
+    "scrape_per100_stats.py",
+    "utils/player_name_key.py",
+    "utils/player_rows.py",
+    "matchup_engine.py",
+    "utils/odds_acquisition.py",
+    "utils/odds_journal.py",
+    "tests/test_odds_protection.py",
+    "tests/test_pregame_quality.py",
+    "tests/test_pregame_odds_refresh.py",
+    "scheduler_postgame.py",
     "backend/__init__.py",
     "backend/main.py",
     "backend/models.py",
@@ -166,7 +178,7 @@ SOURCE_CODE_FILES = [
     ".replitignore",
 ]
 
-NEVER_PUSH = {"articles/", "conversation_logs/", ".local/", "__pycache__/", ".pythonlibs/"}
+NEVER_PUSH = {".odds_private/", "articles/", "conversation_logs/", ".local/", "__pycache__/", ".pythonlibs/"}
 
 
 def gh_api(path, method="GET", data=None):

@@ -38,6 +38,7 @@ import json
 import os
 import sqlite3
 import subprocess
+from utils.odds_journal import window_env
 import sys
 import time
 from datetime import datetime, timedelta
@@ -122,18 +123,35 @@ def get_all_game_times_today_et(db_path=None):
     try:
         conn = sqlite3.connect(path)
         cur = conn.cursor()
-        cur.execute(
-            "SELECT DISTINCT game_time FROM player_salaries WHERE game_time IS NOT NULL"
-        )
-        raw_times = [row[0] for row in cur.fetchall()]
-        for gt in raw_times:
+        # Use dated provider tips even if salary times are missing or stale.
+        from pathlib import Path
+        from utils.pregame_quality import eastern_date
+        ledger = Path(path).parent / '.odds_private' / 'ledger.db'
+        by_sport = {}
+        if ledger.exists():
             try:
-                t = datetime.strptime(gt, "%I:%M%p")
-                naive = t.replace(year=now.year, month=now.month, day=now.day)
-                parsed.append(_localize_et(naive))
-            except Exception:
-                continue
-        parsed.extend(_get_wnba_tips_today_et(cur, now))
+                with sqlite3.connect(ledger.resolve().as_uri() + '?mode=ro', uri=True) as journal:
+                    for sport, tip in journal.execute('SELECT sport,tip FROM schedule WHERE day=?', (now.date().isoformat(),)):
+                        by_sport.setdefault(sport, []).append(datetime.fromisoformat(tip).astimezone(ET))
+            except (sqlite3.Error, ValueError):
+                pass
+        parsed.extend(by_sport.get('basketball_nba', []))
+        if 'basketball_nba' not in by_sport:
+            columns = {row[1] for row in cur.execute('PRAGMA table_info(player_salaries)')}
+            if 'game_time' in columns:
+                stamp = 'scraped_at' if 'scraped_at' in columns else 'NULL'
+                for gt, at in cur.execute(f'SELECT DISTINCT game_time,{stamp} FROM player_salaries WHERE game_time IS NOT NULL'):
+                    if 'scraped_at' in columns and eastern_date(at) != now.date().isoformat():
+                        continue
+                    try:
+                        t = datetime.strptime(gt.strip().replace(' ', ''), '%I:%M%p')
+                        parsed.append(_localize_et(t.replace(year=now.year,month=now.month,day=now.day)))
+                    except (ValueError, AttributeError):
+                        continue
+        if 'basketball_wnba' in by_sport:
+            parsed.extend(by_sport['basketball_wnba'])
+        else:
+            parsed.extend(_get_wnba_tips_today_et(cur, now))
         conn.close()
     except Exception:
         return []
@@ -249,7 +267,7 @@ def mark_fired(wave_dt, state_path=None):
     _save_fired_state(keep, state_path=state_path)
 
 
-def run_refresh(source_label):
+def run_refresh(source_label, wave_dt, tip_dt):
     print(f"\n{'='*50}")
     print(f"TRIGGERING PRE-GAME REFRESH at {get_et_now().strftime('%Y-%m-%d %H:%M:%S ET')}")
     print(f"  Source: {source_label}")
@@ -260,7 +278,9 @@ def run_refresh(source_label):
             cwd="/home/runner/workspace",
             text=True,
             timeout=3600,
-            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            env={**os.environ, "PYTHONUNBUFFERED": "1",
+                 **window_env("pregame", wave_dt),
+                 "ODDS_TARGET_TIP": tip_dt.isoformat() if tip_dt else ""},
         )
         if result.returncode == 0:
             print(f"\nPre-game refresh completed at {get_et_now().strftime('%H:%M ET')}",
@@ -287,12 +307,17 @@ def find_next_action(now, waves, state_path=None):
     """
     state = _load_fired_state(state_path=state_path)
     next_future_secs = None
+    latest = max((w[0] for w in waves if w[0] <= now), default=None)
     for wave_dt, tip_dt, label in waves:
         if has_fired(wave_dt, state=state):
             continue
         delta_secs = (wave_dt - now).total_seconds()
         if delta_secs <= 0:
             late_min = -delta_secs / 60.0
+            if latest and wave_dt < latest:
+                print(f"Superseded overdue wave {wave_dt} by {latest}", flush=True)
+                mark_fired(wave_dt, state_path=state_path)
+                continue
             if late_min <= GRACE_WINDOW_MINUTES:
                 return ("fire", wave_dt, tip_dt, label)
             print(
@@ -398,8 +423,8 @@ def main():
             continue
 
         if action[0] == "fire":
-            _, wave_dt, _, label = action
-            succeeded = run_refresh(label)
+            _, wave_dt, tip_dt, label = action
+            succeeded = run_refresh(label, wave_dt, tip_dt)
             if succeeded:
                 mark_fired(wave_dt)
             else:

@@ -1,124 +1,103 @@
-import requests
-import pandas as pd
+"""Refresh current NBA stats and explicitly sourced missing-player baselines."""
+
+import argparse
+from io import StringIO
+import os
 import sqlite3
 import time
 
-conn = sqlite3.connect("dfs_nba.db")
+import pandas as pd
+import requests
 
-headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+from utils.current_nba_teams import build_current_player_team_map
+from utils.nba_season import basketball_reference_end_year
+from utils.player_stats_coverage import (
+    fill_from_history, finalize_stats, needs_history, parse_season, parse_pace,
+)
+from utils.player_name_key import nba_player_name_key
 
-print("Scraping per-game stats...")
-url = "https://www.basketball-reference.com/leagues/NBA_2026_per_game.html"
-resp = requests.get(url, headers=headers)
-with open("/tmp/pergame.html", "w") as f:
-    f.write(resp.text)
-tables = pd.read_html("/tmp/pergame.html")
-df = tables[0]
 
-df = df[df["Player"] != "Player"]
-df = df[df["Player"].notna()]
+def fetch_table(session, url, required):
+    response = session.get(url, timeout=35)
+    response.raise_for_status()
+    for table in pd.read_html(StringIO(response.text), flavor="lxml"):
+        if isinstance(table.columns, pd.MultiIndex):
+            table.columns = [col[-1] for col in table.columns]
+        if set(required).issubset(table.columns):
+            return table
+    raise ValueError(f"Required columns {required} not found at {url}")
 
-keep_cols = ["Player", "Team", "G", "MP", "PTS", "TRB", "AST", "STL", "BLK", "TOV"]
-available_cols = [c for c in keep_cols if c in df.columns]
-df = df[available_cols].copy()
 
-for col in ["G", "MP", "PTS", "TRB", "AST", "STL", "BLK", "TOV"]:
-    if col in df.columns:
-        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
+def fetch_season(session, season):
+    base = f"https://www.basketball-reference.com/leagues/NBA_{season}"
+    per_game = fetch_table(session, base + "_per_game.html", ["Player", "Team", "PTS", "MP"])
+    time.sleep(3)
+    advanced = fetch_table(session, base + "_advanced.html", ["Player", "Team", "USG%"])
+    return parse_season(per_game, advanced, season)
 
-df = df.rename(columns={
-    "Player": "player_name",
-    "Team": "team",
-    "G": "games_played",
-    "MP": "mpg",
-    "PTS": "pts_pg",
-    "TRB": "reb_pg",
-    "AST": "ast_pg",
-    "STL": "stl_pg",
-    "BLK": "blk_pg",
-    "TOV": "tov_pg"
-})
 
-df["fp_pg"] = (
-    df["pts_pg"] * 1.0 +
-    df["reb_pg"] * 1.2 +
-    df["ast_pg"] * 1.5 +
-    df["stl_pg"] * 3.0 +
-    df["blk_pg"] * 3.0 +
-    df["tov_pg"] * -1.0
-).round(2)
+def refresh(db_path, history_years=2):
+    year = basketball_reference_end_year()
+    with sqlite3.connect(db_path) as conn:
+        roster = pd.read_sql("SELECT * FROM nba_player_teams", conn)
+        salaries = pd.read_sql("SELECT * FROM player_salaries", conn)
+        try:
+            saved = pd.read_sql("SELECT * FROM player_stats", conn)
+        except pd.errors.DatabaseError:
+            saved = pd.DataFrame()
+    team_map = build_current_player_team_map(roster, salaries)
+    if not team_map:
+        raise ValueError("No fresh current roster or salary teams; refresh rosters first")
+    with requests.Session() as session:
+        session.headers["User-Agent"] = "Mozilla/5.0 (compatible; NBAStatsRefresh/1.0)"
+        stats = fetch_season(session, year)
+        if stats.empty:
+            raise ValueError("Current-season stats are empty; preserving saved tables")
+        for source_year in range(year - 1, year - history_years - 1, -1):
+            if not needs_history(stats, team_map):
+                break
+            time.sleep(3)
+            try:
+                historical = fetch_season(session, source_year)
+            except (requests.RequestException, ValueError) as exc:
+                print(f"WARNING: historical season {source_year} unavailable: {exc}")
+                continue
+            stats = fill_from_history(stats, historical, team_map)
+        # A historical-source outage must not erase a previously verified,
+        # still-recent baseline. Freshly fetched observations always win.
+        if {"stats_source_season", "source_games_played", "usage_basis"}.issubset(saved.columns):
+            cached = saved[saved.stats_source_season.between(year - history_years, year - 1)].copy()
+            if not cached.empty:
+                cached["_key"] = cached.player_name.map(nba_player_name_key)
+                stats = fill_from_history(stats, cached, team_map)
+        stats, coverage = finalize_stats(stats, roster, team_map)
+        time.sleep(3)
+        pace = fetch_table(session,
+            f"https://www.basketball-reference.com/leagues/NBA_{year}.html",
+            ["Team", "Pace"])
+    pace = parse_pace(pace)
+    # Stage every table before swapping; failed fetches cannot erase valid data.
+    tables = {"player_stats": stats, "player_stats_coverage": coverage, "team_pace": pace}
+    with sqlite3.connect(db_path) as conn:
+        for name, frame in tables.items():
+            frame.to_sql("_staged_" + name, conn, if_exists="replace", index=False)
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for name in tables:
+                conn.execute(f'DROP TABLE IF EXISTS "{name}"')
+                conn.execute(f'ALTER TABLE "_staged_{name}" RENAME TO "{name}"')
+    print(f"Saved {len(stats)} sourced player stat rows")
+    print("Roster minutes coverage:", coverage.minutes_status.value_counts().to_dict())
+    print("Roster usage coverage:", coverage.usage_status.value_counts().to_dict())
+    missing = coverage[coverage.usage_status.eq("unavailable")]
+    if not missing.empty:
+        print("Usage still unavailable (no fabricated values):",
+              ", ".join(missing.player_name))
+    return stats, coverage
 
-df["fp_per_min"] = (df["fp_pg"] / df["mpg"]).round(4)
-df["fp_per_min"] = df["fp_per_min"].replace([float('inf'), -float('inf')], 0).fillna(0)
 
-df = df.drop_duplicates(subset=["player_name"], keep="first")
-
-time.sleep(3)
-
-print("\nScraping advanced stats (usage rates)...")
-adv_url = "https://www.basketball-reference.com/leagues/NBA_2026_advanced.html"
-resp = requests.get(adv_url, headers=headers)
-with open("/tmp/advanced.html", "w") as f:
-    f.write(resp.text)
-adv_tables = pd.read_html("/tmp/advanced.html")
-adv_df = adv_tables[0]
-
-adv_df = adv_df[adv_df["Player"] != "Player"]
-adv_df = adv_df[adv_df["Player"].notna()]
-
-adv_keep = ["Player", "USG%"]
-adv_available = [c for c in adv_keep if c in adv_df.columns]
-adv_df = adv_df[adv_available].copy()
-adv_df = adv_df.rename(columns={"Player": "player_name", "USG%": "usg_pct"})
-adv_df["usg_pct"] = pd.to_numeric(adv_df["usg_pct"], errors="coerce").fillna(20.0)
-adv_df = adv_df.drop_duplicates(subset=["player_name"], keep="first")
-
-df = df.merge(adv_df, on="player_name", how="left")
-df["usg_pct"] = df["usg_pct"].fillna(20.0)
-
-df.to_sql("player_stats", conn, if_exists="replace", index=False)
-print(f"Saved {len(df)} players with per-game stats and usage rates")
-
-time.sleep(3)
-
-print("\nScraping team pace stats...")
-pace_url = "https://www.basketball-reference.com/leagues/NBA_2026.html"
-resp = requests.get(pace_url, headers=headers)
-with open("/tmp/pace.html", "w") as f:
-    f.write(resp.text)
-tables = pd.read_html("/tmp/pace.html")
-pace_df = tables[10]
-
-if isinstance(pace_df.columns, pd.MultiIndex):
-    pace_df.columns = [col[-1] if col[-1] != "" else col[0] for col in pace_df.columns]
-
-pace_df = pace_df[pace_df["Team"].notna()]
-pace_df = pace_df[~pace_df["Team"].str.contains("League Average", na=False)]
-pace_df = pace_df[["Team", "Pace"]].copy()
-pace_df["Pace"] = pd.to_numeric(pace_df["Pace"], errors="coerce")
-
-team_abbrevs = {
-    "Atlanta Hawks": "ATL", "Boston Celtics": "BOS", "Brooklyn Nets": "BKN",
-    "Charlotte Hornets": "CHA", "Chicago Bulls": "CHI", "Cleveland Cavaliers": "CLE",
-    "Dallas Mavericks": "DAL", "Denver Nuggets": "DEN", "Detroit Pistons": "DET",
-    "Golden State Warriors": "GSW", "Houston Rockets": "HOU", "Indiana Pacers": "IND",
-    "Los Angeles Clippers": "LAC", "Los Angeles Lakers": "LAL", "Memphis Grizzlies": "MEM",
-    "Miami Heat": "MIA", "Milwaukee Bucks": "MIL", "Minnesota Timberwolves": "MIN",
-    "New Orleans Pelicans": "NOP", "New York Knicks": "NYK", "Oklahoma City Thunder": "OKC",
-    "Orlando Magic": "ORL", "Philadelphia 76ers": "PHI", "Phoenix Suns": "PHO",
-    "Portland Trail Blazers": "POR", "Sacramento Kings": "SAC", "San Antonio Spurs": "SAS",
-    "Toronto Raptors": "TOR", "Utah Jazz": "UTA", "Washington Wizards": "WAS"
-}
-
-pace_df["team"] = pace_df["Team"].map(team_abbrevs)
-pace_df = pace_df[["team", "Pace"]].rename(columns={"Pace": "pace"})
-pace_df = pace_df.dropna()
-
-pace_df.to_sql("team_pace", conn, if_exists="replace", index=False)
-print(f"Saved {len(pace_df)} teams with pace data")
-
-print("\nTop 10 FP/game players:")
-top = df.nlargest(10, "fp_pg")[["player_name", "team", "fp_pg", "usg_pct"]]
-print(top.to_string(index=False))
-
-conn.close()
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--db", default=os.environ.get("DFS_DB_PATH", "dfs_nba.db"))
+    args = parser.parse_args()
+    refresh(args.db)

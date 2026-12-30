@@ -63,6 +63,7 @@ def run_script(script_name, description):
             print("Pre-tipoff publication budget exhausted; leaving refresh pending.")
             return False
 
+    step_start = time.monotonic()
     try:
         result = subprocess.run(
             cmd,
@@ -71,9 +72,10 @@ def run_script(script_name, description):
             env={**os.environ, "PYTHONUNBUFFERED": "1"}
         )
     except subprocess.TimeoutExpired:
-        print(f"TIMEOUT: {script_name} exceeded {timeout}s limit - skipping")
+        print(f"Pipeline stage timeout: {script_name} exceeded remaining {timeout}s; not a provider HTTP status")
         return False
 
+    print(f"Pipeline stage {script_name}: {time.monotonic()-step_start:.1f}s, exit={result.returncode}")
     if result.returncode != 0:
         print(f"ERROR in {script_name} (exit code {result.returncode})")
         return False
@@ -117,7 +119,8 @@ def main():
     from scheduler_pregame import get_all_game_times_today_et, get_et_now
     started = get_et_now()
     next_tips = [t for t in get_all_game_times_today_et() if t > started]
-    next_tip = min(next_tips) if next_tips else None
+    target = os.getenv("ODDS_TARGET_TIP")
+    next_tip = datetime.fromisoformat(target) if target else (min(next_tips) if next_tips else None)
     if next_tip:
         available = (next_tip - started).total_seconds() - 15 * 60
         if available <= 0:
@@ -230,4 +233,8 @@ def main():
         lock.close()
 
 if __name__ == "__main__":
+    from utils.odds_journal import window_env
+    from utils.timezone import get_eastern_now
+    if not os.getenv("ODDS_WINDOW"):
+        os.environ.update(window_env("manual", get_eastern_now()))
     sys.exit(main())

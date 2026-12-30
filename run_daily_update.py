@@ -112,11 +112,23 @@ def main():
     fail_count = 0
 
     try:
+        failed_odds = set()
         for script, description in SCRIPTS:
+            base = script.split()[0]
+            if (failed_odds & {"scrape_game_odds.py", "scrape_player_props.py"} and base in {
+                "detect_rotation_changes.py", "matchup_engine.py", "dfs_players.py", "analysis/player_value.py",
+                "estimate_ownership.py", "generate_house_lineup.py", "generate_article.py",
+            }) or ("scrape_wnba_props.py" in failed_odds and base in {
+                "build_wnba_projections.py", "build_wnba_slump_risk.py", "generate_wnba_article.py", "generate_wnba_charts.py",
+            }):
+                print(f"Skipping {base}: incomplete odds, preserving previous results")
+                continue
             if run_script(script, description):
                 success_count += 1
             else:
                 fail_count += 1
+                if base in {"scrape_game_odds.py", "scrape_player_props.py", "scrape_wnba_props.py"}:
+                    failed_odds.add(base)
                 if script.split()[0] in {
                     "build_player_archetypes.py", "build_dva.py",
                     "matchup_engine.py", "dfs_players.py",
@@ -169,4 +181,8 @@ def push_to_github():
         print(f"  Push error: {e}")
 
 if __name__ == "__main__":
+    from utils.odds_journal import window_env
+    from utils.timezone import get_eastern_now
+    if not os.getenv("ODDS_WINDOW"):
+        os.environ.update(window_env("manual", get_eastern_now()))
     main()

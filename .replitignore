@@ -67,3 +67,5 @@ march8_grades.csv
 .replit_workspace_state/
 .agents/
 .upm/
+
+.odds_private/

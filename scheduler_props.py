@@ -14,11 +14,8 @@ Reliability features (added 2026-04-26 for Task #31):
     `GRACE_WINDOW_MINUTES`. Without this, every restart silently skipped
     whichever window had just elapsed — that's why historical slates only
     have one snapshot per day.
-  - **DB-backed de-dup**: a target hour is treated as already satisfied if
-    `player_props_history` already has a snapshot within
-    `WINDOW_BUCKET_MINUTES` of it today (e.g. the Daily Update or Pre-Game
-    Refresh happened to scrape inside the same window). Saves API quota and
-    avoids redundant rows.
+  - **DB-backed de-dup**: only a matching scheduled opportunity counts.
+    Nearby snapshots from earlier waves cannot suppress a later check.
   - **In-process attempt tracking**: once we attempt a window in this process,
     we don't retry it the same day even if it failed. Avoids hammering a
     broken API for an hour straight; a workflow restart still gets a fresh
@@ -39,6 +36,7 @@ import json
 import os
 import sqlite3
 import subprocess
+from utils.odds_journal import window_env
 import sys
 import time
 from datetime import datetime, timedelta
@@ -205,25 +203,18 @@ def has_games_today():
         return True
 
 
-def windows_satisfied_by_db():
-    """Return the subset of SCRAPE_HOURS already covered today.
-
-    Each snapshot in `player_props_history` is assigned to its **nearest**
-    target hour and counts as satisfying only that target — provided it's
-    within `WINDOW_BUCKET_MINUTES`. The nearest-target rule prevents a late
-    14:00 snapshot at, say, 14:50 from also marking 16:00 satisfied (which
-    would defeat the next intra-day window): 14:50 is 50min from 14:00 vs
-    70min from 16:00, so it satisfies 14:00 only and 16:00 still fires.
-
-    Covers cases where the Daily Update, Pre-Game Refresh, or a manual
-    scrape happened to fire inside the same window — no need to re-scrape
-    and burn API quota on a duplicate of an existing snapshot.
-    """
+def windows_satisfied_by_db(*, exact=False):
+    """Use exact windows for scheduling; retain legacy buckets for historical reports."""
     today_et = get_et_now().strftime("%Y-%m-%d")
     satisfied = set()
     try:
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
+        if exact and cur.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='prop_windows'").fetchone():
+            times = {row[0] for row in cur.execute(
+                "SELECT substr(target,12,5) FROM prop_windows WHERE substr(target,1,10)=?", (today_et,))}
+            conn.close()
+            return {h for h in SCRAPE_HOURS if f"{h:02}:00" in times}
         cur.execute(
             "SELECT DISTINCT substr(scraped_at, 12, 5) FROM player_props_history "
             "WHERE substr(scraped_at, 1, 10) = ?",
@@ -240,7 +231,7 @@ def windows_satisfied_by_db():
         return satisfied
     for sm in snapshot_minutes:
         nearest = min(SCRAPE_HOURS, key=lambda h: abs(h * 60 - sm))
-        if abs(nearest * 60 - sm) <= WINDOW_BUCKET_MINUTES:
+        if abs(nearest * 60 - sm) <= (0 if exact else WINDOW_BUCKET_MINUTES):
             satisfied.add(nearest)
     return satisfied
 
@@ -452,6 +443,11 @@ def maybe_regen_article_for_movement():
     return True
 
 
+def _props_window(now):
+    target = max((_today_target(now, h) for h in SCRAPE_HOURS if h <= now.hour), default=now)
+    return window_env("props", target)
+
+
 def run_wnba_scrape():
     """Refresh WNBA games + props independently of the NBA slate gate, since
     the WNBA season runs through the NBA offseason."""
@@ -461,7 +457,7 @@ def run_wnba_scrape():
             cwd="/home/runner/workspace",
             text=True,
             timeout=300,
-            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            env={**os.environ, **_props_window(get_et_now()), "PYTHONUNBUFFERED": "1"},
         )
         if result.returncode == 0:
             print(f"WNBA props refresh completed at {get_et_now().strftime('%H:%M ET')}")
@@ -482,13 +478,9 @@ def run_scrape():
     print(f"INTRA-DAY PROPS SCRAPE at {now.strftime('%Y-%m-%d %H:%M:%S ET')}")
     print(f"{'='*50}", flush=True)
 
-    if any(os.path.exists(path) for path in (
-        "/home/runner/workspace/.pipeline.lock",
-        "/home/runner/workspace/.chart_refresh.lock",
-    )):
-        print("A full/chart refresh is already rebuilding research — skipping overlapping scrape.", flush=True)
-        return
-
+    # Paid acquisitions serialize independently of the research rebuild.
+    # A concurrent chart refresh must not swallow the hourly props opportunity.
+    window = _props_window(now)
     run_wnba_scrape()
 
     if not has_games_today():
@@ -503,7 +495,7 @@ def run_scrape():
             cwd="/home/runner/workspace",
             text=True,
             timeout=600,
-            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            env={**os.environ, **window, "PYTHONUNBUFFERED": "1"},
         )
         if result.returncode == 0:
             print(f"\nIntra-day props scrape completed at "
@@ -552,7 +544,7 @@ def evaluate_and_fire(now, attempted_today):
     broken API). Returns the seconds to sleep before the next evaluation
     (always capped at SLEEP_CAP_SECONDS).
     """
-    satisfied = windows_satisfied_by_db()
+    satisfied = windows_satisfied_by_db(exact=True)
     fired_now = False
 
     for h in SCRAPE_HOURS:
@@ -590,7 +582,7 @@ def evaluate_and_fire(now, attempted_today):
 
     # Compute time to next still-eligible window today.
     candidates = []
-    satisfied = windows_satisfied_by_db()  # refresh after any fire
+    satisfied = windows_satisfied_by_db(exact=True)  # refresh after any fire
     for h in SCRAPE_HOURS:
         if h in attempted_today or h in satisfied:
             continue
@@ -614,7 +606,7 @@ def print_status():
     now = get_et_now()
     today = now.strftime("%Y-%m-%d")
     games = has_games_today()
-    satisfied = windows_satisfied_by_db()
+    satisfied = windows_satisfied_by_db(exact=True)
     n_minutes, minutes = snapshot_summary_today()
     print(f"INTRA-DAY PROPS SCHEDULER — STATUS")
     print(f"  Now (ET):              {now.strftime('%Y-%m-%d %H:%M:%S')}")
@@ -664,7 +656,7 @@ def main():
     print("INTRA-DAY PROPS SCRAPE SCHEDULER")
     print(f"Targets: {', '.join(f'{h:02d}:00 ET' for h in SCRAPE_HOURS)}")
     print(f"Grace: {GRACE_WINDOW_MINUTES}m after target | "
-          f"DB de-dup: ±{WINDOW_BUCKET_MINUTES}m | "
+          f"DB de-dup: exact window | "
           f"Sleep cap: {SLEEP_CAP_SECONDS}s")
     print("=" * 50, flush=True)
 

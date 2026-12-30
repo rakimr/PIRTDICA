@@ -1,0 +1,399 @@
+"""Offline replays; never use a real credential, provider or pipeline database."""
+
+import sqlite3
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+import requests
+
+import scrape_game_odds as games
+import scrape_player_props as props
+import scrape_wnba_props as wnba
+from utils import timezone as clock
+from utils.odds_journal import window_env
+
+
+def answer(body, status=200, last=0, used=10, remaining=100):
+    return SimpleNamespace(
+        json=lambda: body,
+        status_code=status,
+        headers={
+            f"x-requests-{k}": str(v)
+            for k, v in [("last", last), ("used", used), ("remaining", remaining)]
+        },
+    )
+
+
+def event(key, hour, home="CLE", away="DAL"):
+    return {
+        "id": key,
+        "commence_time": f"2026-12-29T{hour:02}:00:00-05:00",
+        "home_team": home,
+        "away_team": away,
+    }
+
+
+def quote(e):
+    return dict(
+        e,
+        bookmakers=[
+            {
+                "key": "fanduel",
+                "markets": [
+                    {"key": "totals", "outcomes": [{"name": "Over", "point": 225}]},
+                    {
+                        "key": "spreads",
+                        "outcomes": [
+                            {"name": e["away_team"], "point": 3},
+                            {"name": e["home_team"], "point": -3},
+                        ],
+                    },
+                    {
+                        "key": "player_points",
+                        "outcomes": [
+                            {
+                                "description": "Player " + e["id"],
+                                "name": side,
+                                "price": -110,
+                                "point": 20.5,
+                            }
+                            for side in ["Over", "Under"]
+                        ],
+                    },
+                ],
+            }
+        ],
+    )
+
+
+def rows(query, journal=False):
+    with sqlite3.connect(".odds_private/ledger.db" if journal else "dfs_nba.db") as db:
+        return db.execute(query).fetchall()
+
+
+def bulk():
+    games.run(props.SPORT, games.promote)
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["scrape", "--force"])
+    monkeypatch.setenv("THE_ODDS_API_KEY", "never-display-this")
+    state = SimpleNamespace(
+        now=datetime(2026, 12, 29, 17, 30, tzinfo=clock.EASTERN),
+        events=[event("a", 19), event("b", 22, "BOS", "CHI")],
+        paid=[],
+        failures={},
+        remaining=100,
+        used=10,
+    )
+
+    def window():
+        for k, v in window_env("pregame", state.now).items():
+            monkeypatch.setenv(k, v)
+
+    state.window = window
+    window()
+    monkeypatch.setattr(clock, "get_eastern_now", lambda: state.now)
+    monkeypatch.setattr(wnba, "_fetch_espn_season_types", lambda events: {})
+    monkeypatch.setattr("utils.odds_journal.time.sleep", lambda _: None)
+
+    def get(url, params, **kw):
+        if url.endswith("/events"):
+            return answer(state.events, remaining=state.remaining, used=state.used)
+        events = {e["id"]: e for e in state.events}
+        batch = params.get("eventIds")
+        key = "bulk:" + batch if batch else url.split("/")[-2]
+        state.paid.append(key)
+        if state.failures.get(key):
+            fail = state.failures[key].pop(0)
+            if isinstance(fail, Exception):
+                raise fail
+            return fail
+        state.used += 1
+        state.remaining -= 1
+        return answer(
+            [quote(events[k]) for k in batch.split(",")]
+            if batch
+            else quote(events[key]),
+            last=1,
+            used=state.used,
+            remaining=state.remaining,
+        )
+
+    monkeypatch.setattr(requests, "get", get)
+    return state
+
+
+def test_five_failed_downstream_runs_then_new_opportunity(api):
+    for _ in range(5):
+        bulk()
+        props.main()
+        api.now += timedelta(minutes=5)
+    assert api.paid == ["bulk:a,b", "a", "b"]
+    assert rows("select count(*),min(scraped_at) from player_props_history") == [
+        (2, "2026-12-29T17:30:00-05:00")
+    ]
+    api.now += timedelta(minutes=5)
+    api.window()
+    bulk()
+    props.main()
+    assert api.paid == ["bulk:a,b", "a", "b"] * 2
+    assert rows("select count(*) from player_props_history") == [(4,)]
+
+
+def test_simultaneous_workers(api):
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(lambda _: props.main(), range(3)))
+    assert api.paid == ["a", "b"]
+    assert rows("select count(*) from player_props_history") == [(2,)]
+
+
+def test_partial_preserves_active_and_retries_only_missing(api):
+    bulk()
+    props.main()
+    api.now += timedelta(minutes=30)
+    api.window()
+    api.paid.clear()
+    api.failures = {
+        "bulk:a,b": [answer([quote(api.events[0])], last=2)],
+        "b": [answer({"error_code": "OUT_OF_USAGE_CREDITS"}, 401, remaining=2)],
+    }
+    with pytest.raises(SystemExit):
+        bulk()
+    bulk()
+    before = rows("select * from player_props")
+    with pytest.raises(SystemExit):
+        props.main()
+    assert rows("select * from player_props") == before
+    api.remaining = 2
+    with pytest.raises(SystemExit):
+        props.main()
+    api.remaining = 500
+    props.main()
+    assert api.paid == ["bulk:a,b", "bulk:b", "a", "b", "b"]
+    assert rows("select count(*) from player_props_history") == [(4,)]
+
+
+@pytest.mark.parametrize(
+    "status,why", [(401, "credentials"), (429, "throttled"), (503, "server")]
+)
+def test_provider_rejections(api, status, why, capsys):
+    api.failures = {
+        "a": [
+            answer(
+                {"error_code": "never-display-this", "message": "never-display-this"},
+                status,
+            )
+        ]
+        * 5
+    }
+    with pytest.raises(SystemExit):
+        props.main()
+    assert len(api.paid) == (1 if status == 401 else 3)
+    assert rows("select distinct result from usage where kind='props'", True) == [
+        (why,)
+    ]
+    assert "never-display-this" not in capsys.readouterr().out + str(
+        rows("select * from usage", True)
+    )
+
+
+def test_unknown_charge_not_replayed(api, capsys):
+    api.failures = {"b": [requests.Timeout("never-display-this")]}
+    for _ in range(2):
+        with pytest.raises(SystemExit):
+            props.main()
+    assert api.paid == ["a", "b"]
+    assert rows("select result,last,gap from usage where event='b'", True) == [
+        ("timeout", None, None)
+    ]
+    assert "never-display-this" not in capsys.readouterr().out
+
+
+def test_last_credit_stops_and_free_probe_recovers(api):
+    api.remaining = 1
+    for _ in range(2):
+        with pytest.raises(SystemExit):
+            props.main()
+    assert api.paid == ["a"]
+    api.remaining = 100
+    api.used = 0
+    props.main()
+    assert api.paid == ["a", "b"]
+
+
+def test_manual_late_and_wnba(api, monkeypatch):
+    monkeypatch.delenv("ODDS_WINDOW")
+    monkeypatch.delenv("ODDS_WORKFLOW")
+    api.now = api.now.replace(hour=19, minute=0)
+    api.events.append(event("future", 23) | {"commence_time": "2026-12-31T02:00:00Z"})
+    bulk()
+    props.main()
+    wnba.main()
+    assert api.paid == ["bulk:b", "b"] * 2
+    assert rows("select event_id,home_spread from wnba_games") == [("b", -3)]
+    assert rows("select spread from game_odds") == [(3,)]
+    api.now = api.now.replace(hour=22)
+    bulk()
+    props.main()
+    wnba.main()
+    assert len(api.paid) == 4 and not rows("select * from player_props")
+    assert rows("select count(*) from player_props_history") == [(1,)]
+
+
+def test_empty_slate(api):
+    api.events = []
+    bulk()
+    props.main()
+    wnba.main()
+    assert not api.paid
+
+
+def test_delayed_tip(api):
+    api.now = api.now.replace(hour=20)
+    api.events[0] = event("a", 21)
+    api.window()
+    props.main()
+    assert api.paid == ["a", "b"]
+
+
+def test_expired_receipt_does_not_refresh_timestamp(api):
+    props.main()
+    before = rows("select * from player_props")
+    api.now += timedelta(minutes=46)
+    with pytest.raises(SystemExit):
+        props.main()
+    assert rows("select * from player_props") == before and api.paid == ["a", "b"]
+
+
+def test_remote_usage_gap_and_superseded_window(api, monkeypatch):
+    props.main()
+    api.used += 7
+    old = api.now
+    api.now += timedelta(minutes=30)
+    api.window()
+    props.main()
+    assert rows("select gap from usage where gap>0", True) == [(7,)]
+    monkeypatch.setenv("ODDS_WINDOW", old.isoformat())
+    with pytest.raises(SystemExit):
+        props.main()
+    assert api.paid == ["a", "b"] * 2
+
+
+def test_failed_publication_reuses_both_receipts(api, monkeypatch):
+    original = props.save_props
+
+    def fail(*args):
+        original(*args)
+        raise sqlite3.OperationalError("locked")
+
+    monkeypatch.setattr(props, "save_props", fail)
+    with pytest.raises(SystemExit):
+        props.main()
+    assert not rows("select * from player_props_history")
+    monkeypatch.setattr(props, "save_props", original)
+    props.main()
+    assert (
+        api.paid == ["a", "b"] and len(rows("select * from player_props_history")) == 2
+    )
+
+
+def test_late_earlier_snapshot_cannot_swallow_next_window(api, monkeypatch):
+    import scheduler_props as scheduler
+
+    monkeypatch.setattr(scheduler, "get_et_now", lambda: api.now)
+    monkeypatch.setattr(scheduler, "DB_PATH", "dfs_nba.db")
+    api.now = api.now.replace(hour=15)
+    api.window()
+    api.now = api.now.replace(hour=16, minute=0)
+    props.main()
+    assert 16 not in scheduler.windows_satisfied_by_db(exact=True)
+    api.window()
+    props.main()
+    assert scheduler.windows_satisfied_by_db(exact=True) == {16}
+
+
+def test_fresh_wave_supersedes_unfinished_one(api, tmp_path):
+    import scheduler_pregame as scheduler
+
+    waves = [
+        (
+            api.now + timedelta(minutes=delay),
+            api.now + timedelta(minutes=90),
+            str(delay),
+        )
+        for delay in (0, 30, 60)
+    ]
+    action = scheduler.find_next_action(
+        waves[1][0], waves, state_path=str(tmp_path / "state")
+    )
+    assert action[:2] == ("fire", waves[1][0])
+
+
+def test_retry_may_not_cross_tip(api, monkeypatch):
+    api.failures = {"a": [answer({}, 503)]}
+    monkeypatch.setattr(
+        "utils.odds_journal.time.sleep",
+        lambda _: setattr(api, "now", api.now.replace(hour=19)),
+    )
+    with pytest.raises(SystemExit):
+        props.main()
+    assert api.paid == ["a"]
+
+
+def test_uncharged_throttle_recovers(api):
+    api.failures = {"a": [answer({}, 429)]}
+    props.main()
+    assert api.paid == ["a", "a", "b"]
+
+
+def test_unusable_bulk_response_does_not_repurchase_or_clear(api):
+    bulk()
+    original = rows("select * from game_odds")
+    api.now += timedelta(minutes=30)
+    api.window()
+    api.failures = {"bulk:a,b": [answer([], last=2)]}
+    for _ in range(2):
+        with pytest.raises(SystemExit):
+            bulk()
+    assert api.paid == ["bulk:a,b"] * 2 and rows("select * from game_odds") == original
+
+
+def test_killed_worker_does_not_replay_a_pending_purchase(api, monkeypatch):
+    original = requests.get
+
+    def killed(url, **kwargs):
+        if url.endswith("/odds"):
+            raise KeyboardInterrupt()
+        return original(url, **kwargs)
+
+    monkeypatch.setattr(requests, "get", killed)
+    with pytest.raises(KeyboardInterrupt):
+        props.main()
+    monkeypatch.setattr(requests, "get", original)
+    with pytest.raises(SystemExit):
+        props.main()
+    assert rows("select result from usage where kind='props'", True) == [("unknown",)]
+    assert not api.paid
+
+
+def test_nine_game_replay(api):
+    teams = list(games.ODDS_API_TEAM_TO_ABBR.values())
+    api.events = [event(str(i), 19, teams[2 * i], teams[2 * i + 1]) for i in range(9)]
+    for _ in range(5):
+        bulk()
+        props.main()
+        api.now += timedelta(minutes=5)
+    one = ["bulk:0,1,2,3,4,5,6,7,8", *[str(i) for i in range(9)]]
+    assert api.paid == one
+    api.now += timedelta(minutes=5)
+    api.window()
+    bulk()
+    props.main()
+    assert api.paid == one * 2
+    assert rows("SELECT count(*) FROM player_props_history") == [(18,)]

@@ -21,13 +21,9 @@ import pandas as pd
 import numpy as np
 import sqlite3
 from datetime import datetime
+from team_map import normalize_nba_team
+from utils.player_name_key import nba_player_name_key
 
-
-TEAM_ABBR_CANONICAL = {
-    'GSW': 'GS', 'NYK': 'NY', 'PHX': 'PHO', 'NOP': 'NO', 'SAS': 'SA',
-    'GS': 'GS', 'NY': 'NY', 'PHO': 'PHO', 'NO': 'NO', 'SA': 'SA',
-    'BKN': 'BKN', 'BK': 'BKN',
-}
 
 def normalize_team_abbr(team):
     """Normalize team abbreviation to canonical form (FanDuel standard).
@@ -35,9 +31,7 @@ def normalize_team_abbr(team):
     Handles NBA.com (GSW, NYK, PHX) -> FanDuel (GS, NY, PHO) mapping.
     Returns input unchanged if not a known variant.
     """
-    if not team or not isinstance(team, str):
-        return team
-    return TEAM_ABBR_CANONICAL.get(team.strip(), team.strip())
+    return None if team is None else normalize_nba_team(team)
 
 
 ARCHETYPE_POSITION_MAP = {
@@ -102,13 +96,7 @@ _build_archetype_distance()
 
 
 def _normalize_name(name):
-    """Normalize player name for matching (strip diacritics, standardize)."""
-    import unicodedata
-    if not name or not isinstance(name, str):
-        return ''
-    normalized = unicodedata.normalize('NFKD', name)
-    ascii_name = normalized.encode('ascii', 'ignore').decode('ascii')
-    return ascii_name.strip()
+    return nba_player_name_key(name)
 
 
 def load_data(db_path='dfs_nba.db', dfs_csv_path='dfs_players.csv'):
@@ -190,19 +178,27 @@ def _resolve_name(player_name, data):
 
 
 def _find_player_in_df(player_name, df, data, col='player_name'):
-    """Find a player in a dataframe, trying both original and normalized names."""
-    result = df[df[col] == player_name]
-    if len(result) > 0:
-        return result
-    
-    variants = data.get('_name_variants', {})
+    """Coalesce alias observations; never guess between conflicting identities."""
+    if col not in df:
+        return df.iloc[0:0]
     norm = _normalize_name(player_name)
-    for variant in variants.get(norm, []):
-        if variant != player_name:
-            result = df[df[col] == variant]
-            if len(result) > 0:
-                return result
-    return df[df[col] == player_name]
+    if not norm:
+        return df.iloc[0:0]
+    matches = df[df[col].map(_normalize_name).eq(norm)].copy()
+    if len(matches) <= 1:
+        return matches.reset_index(drop=True)
+    if "player_id" in matches and matches.player_id.dropna().nunique() > 1:
+        return matches.iloc[0:0]
+    if "archetype" in matches:
+        metadata = {col, "team", "scraped_at", "updated_at", "created_at", "id"}
+        if any(matches[column].dropna().astype(str).nunique() > 1
+               for column in matches.columns if column not in metadata):
+            return matches.iloc[0:0]
+    from utils.player_rows import collapse_player_alias_rows
+    return collapse_player_alias_rows(
+        matches, name_column=col, key_column="_matching_key",
+        normalizer=_normalize_name,
+    ).drop(columns="_matching_key")
 
 
 def parse_opponent_team(matchup_str):
@@ -403,12 +399,15 @@ def compute_size_impact(player_name, weights, data):
     }
 
 
-def build_matchup_familiarity(data):
+def build_matchup_familiarity(data, season_type='REGULAR'):
     """Build player-vs-team performance differentials from current season game logs.
     
+    Builds for a single season_type partition ('REGULAR' or 'PLAYOFF') so the
+    persisted matchup_history table can hold both partitions side-by-side.
+    
     For each player, calculates:
-    - How many times they've played each opponent
-    - Their FP/min vs each opponent vs their season average
+    - How many times they've played each opponent (within partition)
+    - Their FP/min vs each opponent vs their season average (within partition)
     - Shrunk by exposure count (Bayesian)
     """
     game_logs = data['game_logs']
@@ -419,6 +418,12 @@ def build_matchup_familiarity(data):
     gl['opponent'] = gl['matchup'].apply(parse_opponent_team)
     gl['player_team'] = gl['matchup'].apply(parse_player_team)
     gl = gl[gl['opponent'].notna() & (gl['min'] > 5)]
+    if 'season_type' in gl.columns:
+        gl = gl[gl['season_type'].fillna('REGULAR') == season_type]
+        if len(gl) == 0:
+            return pd.DataFrame()
+    elif season_type == 'PLAYOFF':
+        return pd.DataFrame()
     gl['fppm'] = gl['fp'] / gl['min']
     
     season_avg = gl.groupby('player_name').agg(
@@ -442,6 +447,7 @@ def build_matchup_familiarity(data):
     familiarity['shrinkage_weight'] = np.log1p(familiarity['games_vs']) / np.log1p(max(familiarity['games_vs'].max(), 10))
     
     familiarity['matchup_score'] = familiarity['fppm_diff'] * familiarity['shrinkage_weight']
+    familiarity['season_type'] = season_type
     
     return familiarity
 
@@ -458,9 +464,13 @@ def compute_familiarity_impact(player_name, opponent_team, weights, data, famili
     if familiarity_df is None or len(familiarity_df) == 0:
         return 0.0, {}
     
-    player_vs = familiarity_df[
-        (familiarity_df['player_name'] == player_name) &
-        (familiarity_df['opponent'] == opponent_team)
+    fam_df = familiarity_df
+    if 'season_type' in fam_df.columns:
+        fam_df = fam_df[fam_df['season_type'] == 'REGULAR']
+    
+    player_vs = fam_df[
+        (fam_df['player_name'] == player_name) &
+        (fam_df['opponent'] == opponent_team)
     ]
     
     if len(player_vs) == 0:
@@ -755,10 +765,24 @@ def build_all_matchup_data(db_path='dfs_nba.db'):
     print("Loading data...")
     data = load_data(db_path)
     
-    print("\nBuilding familiarity scores...")
-    familiarity = build_matchup_familiarity(data)
-    if len(familiarity) > 0:
-        print(f"  Built {len(familiarity)} player-vs-team matchup records")
+    print("\nBuilding familiarity scores (REGULAR season)...")
+    familiarity_reg = build_matchup_familiarity(data, season_type='REGULAR')
+    if len(familiarity_reg) > 0:
+        print(f"  Built {len(familiarity_reg)} REGULAR player-vs-team matchup records")
+
+    print("\nBuilding familiarity scores (PLAYOFF)...")
+    familiarity_playoff = build_matchup_familiarity(data, season_type='PLAYOFF')
+    if len(familiarity_playoff) > 0:
+        print(f"  Built {len(familiarity_playoff)} PLAYOFF player-vs-team matchup records")
+
+    if len(familiarity_reg) > 0 and len(familiarity_playoff) > 0:
+        familiarity = pd.concat([familiarity_reg, familiarity_playoff], ignore_index=True)
+    elif len(familiarity_reg) > 0:
+        familiarity = familiarity_reg
+    elif len(familiarity_playoff) > 0:
+        familiarity = familiarity_playoff
+    else:
+        familiarity = pd.DataFrame()
     
     print("\nBuilding archetype matchup profiles...")
     arch_profiles = build_archetype_matchup_profiles(data)
@@ -768,9 +792,12 @@ def build_all_matchup_data(db_path='dfs_nba.db'):
     conn = sqlite3.connect(db_path)
     
     if len(familiarity) > 0:
+        if 'season_type' not in familiarity.columns:
+            familiarity = familiarity.copy()
+            familiarity['season_type'] = 'REGULAR'
         save_cols = ['player_name', 'opponent', 'games_vs', 'vs_fppm', 'vs_fp_avg',
                      'season_fppm', 'season_fp_avg', 'fppm_diff', 'fp_diff',
-                     'exposure', 'shrinkage_weight', 'matchup_score']
+                     'exposure', 'shrinkage_weight', 'matchup_score', 'season_type']
         available_cols = [c for c in save_cols if c in familiarity.columns]
         familiarity[available_cols].to_sql('matchup_history', conn, if_exists='replace', index=False)
         print(f"\nSaved matchup_history table: {len(familiarity)} records")

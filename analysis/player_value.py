@@ -2556,6 +2556,7 @@ def get_prop_recommendations(players_df, dvp_df, per100_df, dva_df=None):
 
     data_cache = _build_projection_cache()
     game_logs_df = data_cache['game_logs']
+    by_player = data_cache.get("game_logs_by_player", {})
 
     stats_norm = per100_df.copy()
     stats_norm['team_norm'] = stats_norm['team'].apply(normalize_team)
@@ -2784,7 +2785,7 @@ def get_prop_recommendations(players_df, dvp_df, per100_df, dva_df=None):
                 usage_boost_val = game_env.get('teammate_out_usage', 0)
                 opp_spike = game_env.get('opportunity_spike', False)
                 itt = game_env.get('implied_team_total')
-                conf = _evaluate_prop_confidence(player_name, stat_key, book_line, player_avg, game_logs_df, recommendation,
+                conf = _evaluate_prop_confidence(player_name, stat_key, book_line, player_avg, by_player.get(player_name, game_logs_df), recommendation,
                                                 dva_diff=dva_diff, dvp_diff=dvp_diff, usage_boost=usage_boost_val,
                                                 opportunity_spike=opp_spike, implied_team_total=itt,
                                                 slate_date=book.get("game_date") if book else None)

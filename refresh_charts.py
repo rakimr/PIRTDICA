@@ -203,6 +203,9 @@ def main():
         for script, desc in DATA_SCRIPTS:
             if not run_script(script, desc):
                 failed += 1
+                if script == "scrape_game_odds.py":
+                    print("Odds incomplete; preserving previous charts.")
+                    raise SystemExit(1)
 
         from scheduler_props import has_games_today
         from utils.recommendation_refresh import refresh_recommendations
@@ -231,4 +234,8 @@ def main():
 
 
 if __name__ == "__main__":
+    from utils.odds_journal import window_env
+    from utils.timezone import get_eastern_now
+    if not os.getenv("ODDS_WINDOW"):
+        os.environ.update(window_env("manual", get_eastern_now()))
     main()

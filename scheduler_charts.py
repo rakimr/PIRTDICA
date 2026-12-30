@@ -13,6 +13,7 @@ production launcher (`start_production.sh`) sets the env var automatically.
 """
 import argparse
 import subprocess
+from utils.odds_journal import window_env
 import sys
 import time
 from datetime import datetime, timedelta
@@ -107,7 +108,8 @@ def run_refresh():
             cwd="/home/runner/workspace",
             text=True,
             timeout=2400,
-            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            env={**os.environ, "PYTHONUNBUFFERED": "1",
+                 **window_env("charts", get_et_now().replace(minute=0))},
         )
         if result.returncode == 0:
             print(f"\nChart refresh completed at {get_et_now().strftime('%H:%M ET')}")
