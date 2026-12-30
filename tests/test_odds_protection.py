@@ -83,6 +83,7 @@ def api(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["scrape", "--force"])
     monkeypatch.setenv("THE_ODDS_API_KEY", "never-display-this")
+    monkeypatch.delenv("THE_ODDS_API_FREE_KEY", raising=False)
     state = SimpleNamespace(
         now=datetime(2026, 12, 29, 17, 30, tzinfo=clock.EASTERN),
         events=[event("a", 19), event("b", 22, "BOS", "CHI")],
@@ -546,3 +547,170 @@ def test_wnba_timeout_publishes_other_event(api):
     assert rows(
         "select home from prop_availability where state='failed' and sport='wnba'"
     ) == [("CLE",)]
+
+
+@pytest.fixture
+def dual(api, monkeypatch):
+    monkeypatch.setenv("THE_ODDS_API_FREE_KEY", "test-backup-only")
+    primary = requests.get
+    api.remaining = 0
+    api.used = 20000
+    api.free = 500
+    api.routes = []
+    api.free_probe_error = None
+
+    def routed(url, params, **kwargs):
+        backup = params["apiKey"] == "test-backup-only"
+        probe = url.endswith("/events")
+        api.routes.append(
+            ("backup" if backup else "primary", "events" if probe else "purchase")
+        )
+        if not backup:
+            return primary(url, params, **kwargs)
+        if probe and api.free_probe_error:
+            raise api.free_probe_error
+        saved = api.used, api.remaining
+        api.used, api.remaining = 500 - api.free, api.free
+        try:
+            return primary(url, params, **kwargs)
+        finally:
+            api.free = api.remaining
+            api.used, api.remaining = saved
+
+    monkeypatch.setattr(requests, "get", routed)
+    return api
+
+
+def test_free_bridge_and_recovery_share_quotes_not_balances(dual, capsys):
+    props.main()
+    assert dual.routes == [
+        ("primary", "events"),
+        ("backup", "events"),
+        ("backup", "purchase"),
+        ("backup", "purchase"),
+    ]
+    assert dual.free == 498
+    dual.remaining = 20000
+    dual.used = 0
+    props.main()  # Same opportunity, primary recovered: no repeat purchase
+    assert dual.remaining == 20000 and dual.free == 498
+    dual.now += timedelta(minutes=30)
+    dual.window()
+    props.main()
+    assert dual.remaining == 19998 and dual.free == 498
+    assert dual.routes[-3:] == [
+        ("primary", "events"),
+        ("primary", "purchase"),
+        ("primary", "purchase"),
+    ]
+    assert rows(
+        "select account,sum(last) from usage group by account order by account", True
+    ) == [("backup", 2), ("primary", 2)]
+    assert not rows("select * from usage where gap>0", True)
+    assert not rows("select * from blocked", True)
+    assert len(rows("select * from player_props_history")) == 4
+    log = capsys.readouterr().out + str(rows("select * from usage", True))
+    assert "test-backup-only" not in log and "never-display-this" not in log
+
+
+def test_mid_slate_last_credit_switches_only_missing_game(dual):
+    dual.remaining = 1
+    dual.used = 19999
+    props.main()
+    assert dual.paid == ["a", "b"]
+    assert dual.free == 499 and dual.remaining == 0
+    assert rows(
+        "select event,account from usage where kind='props' order by id", True
+    ) == [("a", "primary"), ("b", "backup")]
+
+
+def test_confirmed_uncharged_quota_rejection_can_switch(dual):
+    dual.remaining = 2
+    dual.used = 19998
+    dual.failures = {
+        "a": [answer({"error_code": "OUT_OF_USAGE_CREDITS"}, 401, 0, 19998, 2)]
+    }
+    props.main()
+    assert dual.paid == ["a", "a", "b"] and dual.free == 498
+    assert len(rows("select * from player_props_history")) == 2
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        requests.Timeout(),
+        answer({}, 401),
+        answer({}, 429),
+        answer({}, 503),
+        answer({"error_code": "OUT_OF_USAGE_CREDITS"}, 401, None, 20000, 0),
+    ],
+)
+def test_no_backup_replay_on_other_errors_or_uncertain_charge(dual, failure):
+    dual.events = dual.events[:1]
+    dual.remaining = 100
+    dual.failures = {"a": [failure] * 3}
+    with pytest.raises(SystemExit):
+        props.main()
+    assert dual.free == 500 and all(key == "primary" for key, _ in dual.routes)
+
+
+def test_backup_quota_cannot_block_primary_or_buy_when_empty(dual):
+    dual.free = 0
+    with pytest.raises(SystemExit):
+        bulk()
+    assert dual.paid == []
+    dual.remaining = 20000
+    dual.used = 0
+    bulk()
+    assert dual.paid == ["bulk:a,b"] and dual.free == 0
+    assert rows("select account from blocked", True) == [("backup",)]
+
+
+def test_failed_backup_probe_never_buys(dual):
+    dual.free_probe_error = requests.Timeout()
+    with pytest.raises(SystemExit):
+        props.main()
+    assert not dual.paid
+
+
+def test_wnba_and_bulk_use_same_backup_protection(dual):
+    bulk()
+    wnba.main()
+    bulk()
+    wnba.main()
+    assert dual.free == 496 and dual.paid == ["bulk:a,b", "bulk:a,b", "a", "b"]
+    assert all(acct == "backup" for acct, kind in dual.routes if kind == "purchase")
+
+
+def test_temporary_backup_retires_on_primary_recovery(dual):
+    bulk()
+    assert dual.free == 499
+    dual.remaining = 20000
+    dual.used = 0
+    dual.now += timedelta(minutes=30)
+    dual.window()
+    bulk()
+    assert dual.remaining == 19999
+    dual.remaining = 0
+    dual.used = 20000
+    dual.now += timedelta(minutes=30)
+    dual.window()
+    with pytest.raises(SystemExit):
+        bulk()
+    assert dual.free == 499
+
+
+def test_legacy_journal_treats_existing_usage_as_primary(dual):
+    from pathlib import Path
+
+    Path(".odds_private").mkdir()
+    with sqlite3.connect(".odds_private/ledger.db") as db:
+        db.executescript("""CREATE TABLE blocked(reason TEXT,used INTEGER,remaining INTEGER);
+        INSERT INTO blocked VALUES('quota',20000,0);
+        CREATE TABLE usage(id INTEGER PRIMARY KEY, at TEXT, workflow TEXT, window TEXT, sport TEXT,
+            kind TEXT, event TEXT, status INTEGER, result TEXT, code TEXT, ms INTEGER, last INTEGER, used INTEGER, remaining INTEGER, gap INTEGER);
+        INSERT INTO usage(result,used,remaining) VALUES('success',20000,0);""")
+    bulk()
+    assert rows("select account from usage where id=1", True) == [("primary",)]
+    assert rows("select account from blocked", True) == [("primary",)]
+    assert dual.free == 499

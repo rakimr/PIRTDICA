@@ -17,6 +17,10 @@ class Stop(Exception):
     """A sanitized reason, safe for pipeline logs."""
 
 
+class QuotaStop(Stop):
+    """Confirmed exhaustion, with no charge for the pending operation."""
+
+
 class Superseded(Stop):
     """A newer opportunity has already published this feed."""
 
@@ -41,12 +45,25 @@ def journal():
             kind TEXT, event TEXT, status INTEGER, result TEXT, code TEXT, ms INTEGER, last INTEGER, used INTEGER, remaining INTEGER, gap INTEGER);
             CREATE INDEX IF NOT EXISTS attempt ON usage(window,sport,kind);
             CREATE TABLE IF NOT EXISTS promoted(sport TEXT, kind TEXT, window TEXT, PRIMARY KEY(sport,kind));
+            CREATE TABLE IF NOT EXISTS backup_bridge(id INTEGER PRIMARY KEY CHECK(id=1), retired INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS blocked(reason TEXT, used INTEGER, remaining INTEGER);
             CREATE TABLE IF NOT EXISTS quotes(window TEXT, sport TEXT, kind TEXT, event TEXT, tip TEXT, home TEXT, away TEXT, at TEXT, payload TEXT,
             PRIMARY KEY(window,sport,kind,event));
             CREATE TABLE IF NOT EXISTS schedule(sport TEXT, day TEXT, event TEXT, tip TEXT, PRIMARY KEY(sport,day,event));
             UPDATE usage SET result='unknown' WHERE result='pending';
             """)
+            # Old rows belong to the original account. Only accounting and
+            # quota stops are separate; purchase receipts stay shared.
+            for table in ("usage", "blocked"):
+                if "account" not in {
+                    row[1] for row in db.execute(f"PRAGMA table_info({table})")
+                }:
+                    db.execute(
+                        f"ALTER TABLE {table} ADD COLUMN account TEXT NOT NULL DEFAULT 'primary'"
+                    )
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS account_stop ON blocked(account)"
+            )
             cutoff = (clock.get_eastern_now() - timedelta(days=7)).date().isoformat()
             for table, col in [("quotes", "window"), ("schedule", "day")]:
                 db.execute(f"DELETE FROM {table} WHERE {col}<?", (cutoff,))
@@ -64,7 +81,10 @@ def credits(response, field):
 class Client:
     def __init__(self, db, sport):
         self.db, self.sport = db, sport
+        self.account = "primary"
         self.key = os.environ.get("THE_ODDS_API_KEY")
+        self.backup = os.environ.get("THE_ODDS_API_FREE_KEY")
+        self.backup_events = None
         if not self.key:
             raise Stop("missing credentials")
         self.workflow = os.getenv("ODDS_WORKFLOW", "manual")
@@ -96,12 +116,52 @@ class Client:
     def check(self, kind):
         if kind != "events":
             self.check_current(kind)
-        blocked = self.db.execute("SELECT * FROM blocked").fetchone()
+        blocked = self.db.execute(
+            "SELECT * FROM blocked WHERE account=?", (self.account,)
+        ).fetchone()
         if blocked and kind != "events":
+            if blocked["reason"] == "quota":
+                raise QuotaStop("quota")
             raise Stop(blocked["reason"])
         return blocked
 
     def request(self, kind, ids, params, deadline):
+        """Always start on primary. Only a confirmed quota stop can switch accounts."""
+        try:
+            return self._request(kind, ids, params, deadline)
+        except QuotaStop:
+            if self.account != "primary" or not self.backup or self.backup == self.key:
+                raise
+            # This is a temporary bridge, not permission to draw on the free
+            # account again after a later, unrelated quota exhaustion.
+            if self.db.execute(
+                "SELECT 1 FROM backup_bridge WHERE retired=1"
+            ).fetchone():
+                raise
+            self.db.execute("INSERT OR IGNORE INTO backup_bridge VALUES(1,0)")
+            events, rid = self.probe_backup(deadline)
+            if kind == "events":
+                return events, rid
+            return self._request(kind, ids, params, deadline)
+
+    def probe_backup(self, deadline):
+        """Check only the zero-cost schedule before enabling backup purchases."""
+        if not self.backup or self.backup == self.key:
+            raise Stop("separate backup unavailable")
+        self.account = "backup"
+        self.key = self.backup
+        self.backup_events = {}
+        print("[odds] Checking backup balance.", flush=True)
+        events, rid = self._request("events", [], {}, deadline)
+        balance = self.db.execute(
+            "SELECT remaining FROM usage WHERE id=?", (rid,)
+        ).fetchone()[0]
+        if balance is None or balance <= 0:
+            raise Stop("backup quota empty or unverified")
+        self.backup_events = {e["id"]: e for e in events}
+        return events, rid
+
+    def _request(self, kind, ids, params, deadline):
         """Persist intent before sending. Never replay an ambiguous paid attempt."""
         paid = kind != "events"
         path = {
@@ -113,6 +173,19 @@ class Client:
         attempts = 0
         throttled = False
         if paid:
+            if self.backup_events is not None:
+                # A fallback probe may reveal a game that has moved or started.
+                for event_id in ids:
+                    event = self.backup_events.get(event_id)
+                    if not event or event.get("live") or event.get("completed"):
+                        raise Stop("backup event unavailable")
+                    when = datetime.fromisoformat(event["commence_time"])
+                    if (
+                        not when.tzinfo
+                        or when.astimezone(clock.EASTERN).date().isoformat() != self.day
+                    ):
+                        raise Stop("backup event date changed")
+                    deadline = min(deadline, when)
             for row in self.db.execute(
                 "SELECT * FROM usage WHERE window=? AND sport=? AND kind=?", identity
             ):
@@ -126,6 +199,8 @@ class Client:
                     "success",
                 ) or (row["last"] and row["result"] != "partial"):
                     raise Stop("paid receipt missing or charge uncertain; no replay")
+                if row["result"] == "quota" and row["last"] is None:
+                    raise Stop("unknown charge; no replay")
                 if row["result"] == "partial":
                     # Do not turn repeated incomplete responses into an unbounded bill.
                     attempts += 1
@@ -142,8 +217,14 @@ class Client:
             if now >= deadline:
                 raise Stop("expired pregame opportunity")
             rid = self.db.execute(
-                "INSERT INTO usage(at,workflow,window,sport,kind,event,result) VALUES(?,?,?,?,?,?,'pending')",
-                (now.isoformat(), self.workflow, *identity, ",".join(ids)),
+                "INSERT INTO usage(at,workflow,window,sport,kind,event,account,result) VALUES(?,?,?,?,?,?,?,'pending')",
+                (
+                    now.isoformat(),
+                    self.workflow,
+                    *identity,
+                    ",".join(ids),
+                    self.account,
+                ),
             ).lastrowid
             # Recheck after flushing the intent; disk contention may cross tip.
             if clock.get_eastern_now() >= deadline:
@@ -198,7 +279,8 @@ class Client:
             except Exception:  # noqa: BLE001 - exceptions may contain the authenticated URL
                 result = "network"
             prior = self.db.execute(
-                "SELECT used FROM usage WHERE id<? ORDER BY id DESC LIMIT 1", (rid,)
+                "SELECT used FROM usage WHERE id<? AND account=? ORDER BY id DESC LIMIT 1",
+                (rid, self.account),
             ).fetchone()
             if (
                 prior
@@ -215,13 +297,14 @@ class Client:
                 (status, result, code, ms, last, used, remaining, gap, rid),
             )
             if result in ("quota", "credentials") or remaining == 0:
-                self.db.execute("DELETE FROM blocked")
+                self.db.execute("DELETE FROM blocked WHERE account=?", (self.account,))
                 self.db.execute(
-                    "INSERT INTO blocked VALUES(?,?,?)",
+                    "INSERT INTO blocked(reason,used,remaining,account) VALUES(?,?,?,?)",
                     (
                         "credentials" if result == "credentials" else "quota",
                         used,
                         remaining,
+                        self.account,
                     ),
                 )
             elif (
@@ -243,18 +326,26 @@ class Client:
                     )
                 )
             ):
-                self.db.execute("DELETE FROM blocked")
+                self.db.execute("DELETE FROM blocked WHERE account=?", (self.account,))
+                if (
+                    self.account == "primary"
+                    and remaining
+                    and blocked["reason"] == "quota"
+                ):
+                    self.db.execute("UPDATE backup_bridge SET retired=1 WHERE id=1")
             self.db.commit()
             print(
-                f"[odds] {self.workflow} {self.window} {self.sport} {kind} HTTP={status} {result} code={code} {ms}ms last={last} used={used} remaining={remaining} unattributed={gap}",
+                f"[odds] {self.account} {self.workflow} {self.window} {self.sport} {kind} HTTP={status} {result} code={code} {ms}ms last={last} used={used} remaining={remaining} unattributed={gap}",
                 flush=True,
             )
             if result == "success":
                 return body, rid
             attempts += 1
             throttled = result == "throttled"
+            if result == "quota" and (not paid or last == 0):
+                raise QuotaStop("quota")
             if remaining == 0:
-                raise Stop("quota")
+                raise Stop(result)
             if result not in ("server", "throttled", "network", "timeout") or (
                 paid and last != 0
             ):
