@@ -1,7 +1,8 @@
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from utils.odds_acquisition import Stop, collect, run, validate
+from utils.timezone import get_eastern_day_utc_bounds
 
 ODDS_API_TEAM_TO_ABBR = {
     "Atlanta Hawks": "ATL",
@@ -42,7 +43,10 @@ PREFERRED_BOOKS = ["fanduel", "draftkings", "betmgm", "pointsbetus"]
 def promote(client, events):
     games = collect(client, events, PREFERRED_BOOKS)
     rows = []
-    for key, ((spread, total), at) in games.items():
+    for key, (prices, at) in games.items():
+        if not prices:
+            continue
+        spread, total = prices
         event = events[key]
         away, home = [
             ODDS_API_TEAM_TO_ABBR.get(event[k], event[k])
@@ -60,7 +64,24 @@ def promote(client, events):
         db.execute(
             "CREATE TABLE IF NOT EXISTS game_odds (away_team TEXT,home_team TEXT,spread REAL,total REAL,scraped_at TEXT)"
         )
-        db.execute("DELETE FROM game_odds")
+        # Keep the full day visible, but let the pregame runner distinguish
+        # earlier games from matchups still eligible for a quote.
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS nba_offer_status (upcoming INTEGER, priced INTEGER)"
+        )
+        db.execute("DELETE FROM nba_offer_status")
+        db.execute(
+            "INSERT INTO nba_offer_status VALUES (?,?)", (len(events), len(rows))
+        )
+        start, end = get_eastern_day_utc_bounds(date.fromisoformat(client.day))
+        db.execute(
+            "DELETE FROM game_odds WHERE scraped_at IS NULL OR julianday(scraped_at)<julianday(?) OR julianday(scraped_at)>=julianday(?)",
+            (start, end),
+        )
+        db.executemany(
+            "DELETE FROM game_odds WHERE away_team=? AND home_team=?",
+            [(away, home) for away, home, *_ in rows],
+        )
         db.executemany(
             "INSERT INTO game_odds (away_team,home_team,spread,total,scraped_at) VALUES (?,?,?,?,?)",
             rows,

@@ -169,18 +169,33 @@ def _ensure_tables(cur):
 def promote(client, events):
     games = collect(client, events, PREFERRED_BOOKS)
     props = collect(client, events, PREFERRED_BOOKS, MARKET_TO_STAT)
+    listings = {**events, **client.future}
     phases = _fetch_espn_season_types(list(events.values())) if events else {}
     with sqlite3.connect("dfs_nba.db", timeout=30) as db:
         db.execute("BEGIN IMMEDIATE")
         validate(events, games, props)
-        db.execute("DELETE FROM wnba_games")
-        db.execute("DELETE FROM wnba_props")
-        for key, ((spread, total), at) in games.items():
-            e = events[key]
+        db.execute("DELETE FROM wnba_games WHERE game_date<?", (client.day,))
+        for key, e in listings.items():
             home, away = e["home_team"], e["away_team"]
-            phase = phases.get(
-                (client.day, _normalized_team_name(home), _normalized_team_name(away)),
+            day = _utc_to_et_date(e["commence_time"])
+            previous = db.execute(
+                "SELECT home_spread,game_total,scraped_at,season_type FROM wnba_games WHERE home_team=? AND away_team=? AND game_date=?",
+                (home, away, day),
+            ).fetchone()
+            spread, total, at, phase = previous or (None, None, None, "UNKNOWN")
+            prices, receipt = games.get(key, ([], None))
+            if prices:
+                spread, total = prices
+                at = receipt
+            observed = phases.get(
+                (day, _normalized_team_name(home), _normalized_team_name(away)),
                 "UNKNOWN",
+            )
+            if observed != "UNKNOWN":
+                phase = observed
+            db.execute(
+                "DELETE FROM wnba_games WHERE (home_team=? AND away_team=? AND game_date=?) OR event_id=?",
+                (home, away, day, key),
             )
             db.execute(
                 "INSERT INTO wnba_games (event_id,home_team,away_team,commence_time,game_date,scraped_at,home_spread,game_total,season_type) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -189,7 +204,7 @@ def promote(client, events):
                     home,
                     away,
                     e["commence_time"],
-                    client.day,
+                    day,
                     at,
                     spread,
                     total,

@@ -586,8 +586,13 @@ def _load_book_props():
     try:
         conn = sqlite3.connect(get_db_path())
         today = get_eastern_date_str()
+        available = ""
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='prop_availability'").fetchone():
+            available = """ AND NOT EXISTS (SELECT 1 FROM prop_availability a
+                WHERE a.sport='nba' AND a.day=p.game_date AND a.home=p.home_team
+                AND a.away=p.away_team AND a.state!='offered')"""
         df = pd.read_sql_query(
-            "SELECT player_name, stat, line, over_odds, under_odds, bookmaker FROM player_props WHERE game_date = ?",
+            "SELECT player_name, stat, line, over_odds, under_odds, bookmaker FROM player_props p WHERE game_date = ?" + available,
             conn, params=[today]
         )
         conn.close()

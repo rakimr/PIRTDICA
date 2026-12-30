@@ -172,11 +172,16 @@ def main():
         steps.insert(next(i for i, step in enumerate(steps) if step[0] == "detect_rotation_changes.py"),
                      ("scrape_per100_stats.py", "Current-season minutes and usage"))
         has_nba = True
+        has_prices = True
         report = None
         for script, description in steps:
             if not has_nba and "wnba" not in script and script != "sync_to_postgres.py":
                 continue
             if script == "detect_rotation_changes.py":
+                if not has_prices:
+                    print("No upcoming NBA game prices; retaining research and continuing WNBA.")
+                    has_nba = False
+                    continue
                 report = audit()
                 print("[pregame_quality] " + json.dumps(report), flush=True)
                 with open(QUALITY_PATH, "w") as f:
@@ -189,7 +194,11 @@ def main():
                 if script == "scrape_game_odds.py":
                     import sqlite3
                     with sqlite3.connect("dfs_nba.db") as db:
-                        has_nba = db.execute("SELECT COUNT(*) FROM game_odds").fetchone()[0] > 0
+                        if db.execute("SELECT 1 FROM sqlite_master WHERE name='nba_offer_status'").fetchone():
+                            upcoming, priced = db.execute("SELECT upcoming,priced FROM nba_offer_status").fetchone()
+                            has_nba, has_prices = upcoming > 0, priced > 0
+                        else:
+                            has_nba = db.execute("SELECT COUNT(*) FROM game_odds").fetchone()[0] > 0
             else:
                 fail_count += 1
                 # RotoGrinders has an independent ESPN backup. Everything else

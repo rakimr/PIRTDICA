@@ -746,8 +746,13 @@ def build_prop_recs(cur, factors):
     position_lookup = {norm(r[0]): _position_group(r[1]) for r in
                        cur.execute("SELECT player_name, position FROM wnba_player_stats").fetchall()}
 
+    available = ""
+    if cur.execute("SELECT 1 FROM sqlite_master WHERE name='prop_availability'").fetchone():
+        available = """ WHERE NOT EXISTS (SELECT 1 FROM prop_availability a
+            WHERE a.sport='wnba' AND a.day=p.game_date AND a.home=p.home_team
+            AND a.away=p.away_team AND a.state!='offered')"""
     props = cur.execute("""SELECT player_name, stat, line, over_odds, under_odds,
-        home_team, away_team, game_date FROM wnba_props""").fetchall()
+        home_team, away_team, game_date FROM wnba_props p""" + available).fetchall()
 
     recs = []
     for pr in props:

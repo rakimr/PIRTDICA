@@ -23,6 +23,7 @@ def schedule(client):
     )
     body, _ = client.request("events", [], {}, tomorrow)
     events = {}
+    client.future = {}
     for e in body:
         if (
             not re.fullmatch("[A-Za-z0-9_-]{1,80}", e["id"])
@@ -36,14 +37,21 @@ def schedule(client):
             raise Stop("invalid event")
         if tip(e).date() == now.date() and not e.get("completed") and not e.get("live"):
             events[e["id"]] = e
+        elif tip(e).date() > now.date() and client.sport == "basketball_wnba":
+            client.future[e["id"]] = e
     db = client.db
     for row in db.execute(
         "SELECT event,tip FROM schedule WHERE sport=? AND day=?",
         (client.sport, client.day),
     ):
         if row["event"] not in events and datetime.fromisoformat(row["tip"]) > now:
-            raise Stop("incomplete event schedule")
+            print(
+                "[odds] upcoming event removed from schedule; retaining prior quotes only"
+            )
     db.execute("BEGIN")
+    db.execute(
+        "DELETE FROM schedule WHERE sport=? AND day=?", (client.sport, client.day)
+    )
     for key, e in events.items():
         db.execute(
             "INSERT OR REPLACE INTO schedule VALUES(?,?,?,?)",
@@ -66,6 +74,8 @@ def parse(data, event, books, markets, wnba):
         or ("commence_time" in data and tip(data) != tip(event))
     ):
         raise Stop("event changed")
+    if not isinstance(data["bookmakers"], list):
+        raise Stop("invalid bookmakers")
     ranked = sorted(
         data["bookmakers"],
         key=lambda b: books.index(b["key"]) if b["key"] in books else len(books),
@@ -167,8 +177,10 @@ def collect(client, events, books, markets=None):
                 if key not in ids or key in output or at >= tip(events[key]):
                     continue
                 payload = parse(item, events[key], books, markets, wnba)
+                # A dated response with an empty book is a valid observation,
+                # unlike a missing event or malformed body. Cache it, not a price.
                 if not payload:
-                    continue
+                    db.execute("UPDATE usage SET result='no_market' WHERE id=?", (rid,))
                 db.execute(
                     "INSERT INTO quotes VALUES(?,?,?,?,?,?,?,?,?)",
                     (
@@ -209,9 +221,38 @@ def validate(events, *snapshots):
 def save_props(db, day, events, quotes, wnba=False):
     table = "wnba_props" if wnba else "player_props"
     columns = "player_name,stat,line,over_odds,under_odds,bookmaker,home_team,away_team,game_date,scraped_at"
-    db.execute(f"DELETE FROM {table} WHERE game_date=?", (day,))
+    if wnba:
+        db.execute("DELETE FROM wnba_props WHERE game_date<?", (day,))
+    # Retain started games verbatim. Withdrawn prices remain available as
+    # historical evidence, but are not candidates for a new recommendation.
+    db.execute("""CREATE TABLE IF NOT EXISTS prop_availability (
+        sport TEXT, day TEXT, home TEXT, away TEXT, tip TEXT, state TEXT,
+        PRIMARY KEY(sport,day,home,away))""")
+    sport = "wnba" if wnba else "nba"
+    db.execute("DELETE FROM prop_availability WHERE day<?", (day,))
+    db.execute(
+        "UPDATE prop_availability SET state='removed' WHERE sport=? AND day=? AND tip>?",
+        (sport, day, clock.get_eastern_now().isoformat()),
+    )
     for key, (lines, at) in quotes.items():
         e = events[key]
+        db.execute(
+            "INSERT OR REPLACE INTO prop_availability VALUES (?,?,?,?,?,?)",
+            (
+                sport,
+                day,
+                e["home_team"],
+                e["away_team"],
+                tip(e).isoformat(),
+                "offered" if lines else "no_market",
+            ),
+        )
+        if not lines:
+            continue
+        db.execute(
+            f"DELETE FROM {table} WHERE game_date=? AND home_team=? AND away_team=?",
+            (day, e["home_team"], e["away_team"]),
+        )
         rows = [[*line, e["home_team"], e["away_team"], day, at] for line in lines]
         db.executemany(
             f"INSERT INTO {table} ({columns}) VALUES (?,?,?,?,?,?,?,?,?,?)", rows

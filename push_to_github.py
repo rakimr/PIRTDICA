@@ -45,6 +45,7 @@ SOURCE_CODE_FILES = [
     "matchup_engine.py",
     "utils/odds_acquisition.py",
     "utils/odds_journal.py",
+    "utils/pregame_quality.py",
     "tests/test_odds_protection.py",
     "tests/test_pregame_quality.py",
     "tests/test_pregame_odds_refresh.py",

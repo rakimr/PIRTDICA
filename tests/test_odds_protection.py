@@ -236,13 +236,16 @@ def test_manual_late_and_wnba(api, monkeypatch):
     props.main()
     wnba.main()
     assert api.paid == ["bulk:b", "b"] * 2
-    assert rows("select event_id,home_spread from wnba_games") == [("b", -3)]
+    assert rows("select event_id,home_spread from wnba_games order by event_id") == [
+        ("b", -3),
+        ("future", None),
+    ]
     assert rows("select spread from game_odds") == [(3,)]
     api.now = api.now.replace(hour=22)
     bulk()
     props.main()
     wnba.main()
-    assert len(api.paid) == 4 and not rows("select * from player_props")
+    assert len(api.paid) == 4 and len(rows("select * from player_props")) == 1
     assert rows("select count(*) from player_props_history") == [(1,)]
 
 
@@ -397,3 +400,117 @@ def test_nine_game_replay(api):
     props.main()
     assert api.paid == one * 2
     assert rows("SELECT count(*) FROM player_props_history") == [(18,)]
+
+
+def test_unposted_props_retain_old_receipt_but_refresh_other_game(api):
+    props.main()
+    old = rows("select home_team,scraped_at from player_props order by home_team")
+    api.now += timedelta(minutes=30)
+    api.window()
+    api.failures = {"a": [answer({**api.events[0], "bookmakers": []})]}
+    props.main()
+    props.main()
+    refreshed = rows("select home_team,scraped_at from player_props order by home_team")
+    assert refreshed[0] != old[0] and refreshed[1] == old[1]
+    assert api.paid == ["a", "b"] * 2
+    assert rows("select home from prop_availability where state='no_market'") == [
+        ("CLE",)
+    ]
+    assert rows("select event from usage where result='no_market'", True) == [("a",)]
+    assert len(rows("select * from player_props_history")) == 3
+
+
+def test_missing_spread_and_valid_other_game(api):
+    a, b = map(quote, api.events)
+    a["bookmakers"][0]["markets"].pop(1)
+    api.failures = {"bulk:a,b": [answer([a, b])]}
+    bulk()
+    bulk()
+    assert rows("select home_team from game_odds") == [("BOS",)]
+    assert api.paid == ["bulk:a,b"]
+
+
+def test_early_games_remain_after_tip_and_no_stale_audit_error(api):
+    from utils.pregame_quality import audit
+
+    bulk()
+    props.main()
+    wnba.main()
+    tables = ["game_odds", "player_props", "wnba_games", "wnba_props"]
+
+    def snapshots(home):
+        return [
+            rows(
+                f"select scraped_at from {table} where home_team=?".replace(
+                    "?", f"'{home}'"
+                )
+            )
+            for table in tables
+        ]
+
+    early, late = snapshots("CLE"), snapshots("BOS")
+    api.now += timedelta(hours=2)
+    api.window()
+    api.paid.clear()
+    bulk()
+    props.main()
+    wnba.main()
+    assert api.paid == ["bulk:b", "b"] * 2
+    assert all(early) and snapshots("CLE") == early
+    assert all(x != y for x, y in zip(late, snapshots("BOS"), strict=True))
+    report = audit(now=api.now)
+    assert not any("stale markets" in e for e in report["errors"])
+    assert {g["status"] for g in report["games"]} == {"started", "fresh"}
+
+
+def test_postponed_event_does_not_freeze_other_game(api):
+    bulk()
+    props.main()
+    api.events.pop(0)
+    api.paid.clear()
+    api.now += timedelta(minutes=30)
+    api.window()
+    bulk()
+    props.main()
+    assert api.paid == ["bulk:b", "b"]
+    assert rows("select home from prop_availability where state='removed'") == [
+        ("CLE",)
+    ]
+    assert rows("select event from schedule", True) == [("b",)]
+
+
+def test_wnba_future_schedule_free_and_independent_market_coverage(api):
+    api.events = [event("next", 21) | {"commence_time": "2026-12-31T02:00:00Z"}]
+    wnba.main()
+    assert rows("select game_date,home_spread from wnba_games") == [
+        ("2026-12-30", None)
+    ]
+    assert not api.paid
+    api.events = [event("a", 19), event("b", 22, "BOS", "CHI")]
+    api.now += timedelta(minutes=30)
+    api.window()
+    a, b = api.events
+    api.failures = {
+        "bulk:a,b": [answer([{**a, "bookmakers": []}, quote(b)])],
+        "b": [answer({**b, "bookmakers": []})],
+    }
+    wnba.main()
+    assert rows("select home_team from wnba_props") == [("CLE",)]
+    assert rows(
+        "select home_team,home_spread from wnba_games where game_date='2026-12-29' order by home_team"
+    ) == [("BOS", -3), ("CLE", None)]
+
+
+def test_unposted_prop_is_not_a_current_candidate(api, monkeypatch):
+    from analysis import player_value
+
+    monkeypatch.setattr(player_value, "get_db_path", lambda: "dfs_nba.db")
+    monkeypatch.setattr(player_value, "get_eastern_date_str", lambda: "2026-12-29")
+    props.main()
+    assert len(player_value._load_book_props()) == 2
+    api.now += timedelta(minutes=30)
+    api.window()
+    api.failures = {"b": [answer({**api.events[1], "bookmakers": []})]}
+    props.main()
+    assert len(rows("SELECT * FROM player_props")) == 2
+    assert len(player_value._load_book_props()) == 1
