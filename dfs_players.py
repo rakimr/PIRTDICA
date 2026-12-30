@@ -430,34 +430,26 @@ df["fp_per_min"] = df["fp_per_min"].fillna(DEFAULT_FP_PER_MIN)
 df["fppm_adj"] = df["fppm_adj"].fillna(df["fp_per_min"])
 df["fp_pg"] = df["fp_pg"].fillna(0)
 
+# Minutes come from games actually played (utils/minutes_model.py). The depth
+# chart estimate only covers players who have no game yet, and is capped.
+# The learned minutes factors are not applied: they corrected the old estimate.
+from utils.injury_status import players_with_status
+from utils.minutes_model import project_minutes, NO_HISTORY_CAP
+from utils.nba_season import nba_api_season
+_season_logs = pd.read_sql(
+    "SELECT player_name, game_date, matchup, min FROM player_game_logs WHERE game_date >= ?",
+    conn, params=(f"{nba_api_season()[:4]}-10-01",))
+_out_keys = players_with_status(conn, "OUT")
 try:
-    from utils.db_connection import create_runtime_engine as _create_engine
-    _database_url = os.environ.get('DATABASE_URL')
-    if _database_url:
-        _pg_engine = _create_engine(_database_url)
-        _min_factors = pd.read_sql_query(
-            "SELECT player_name_normalized, minutes_adjustment_factor, minutes_sample_size, avg_minutes_error FROM player_adjustment_factors WHERE minutes_sample_size >= 2 AND minutes_adjustment_factor != 1.0",
-            _pg_engine
-        )
-        if len(_min_factors) > 0:
-            _min_factors = _collapse_weighted_name_factors(
-                _min_factors,
-                "minutes_sample_size",
-                ["minutes_adjustment_factor", "avg_minutes_error"],
-            )
-            if 'player_name_normalized' not in df.columns:
-                df['player_name_normalized'] = df['player_name'].map(nba_player_name_key)
-            min_adj_dict = dict(zip(_min_factors['player_name_normalized'], _min_factors['minutes_adjustment_factor']))
-            df['ml_min_adj'] = df['player_name_normalized'].map(min_adj_dict).fillna(1.0)
-            df['projected_min'] = df['projected_min'] * df['ml_min_adj']
-            min_adj_count = (df['ml_min_adj'] != 1.0).sum()
-            print(f"ML Model 3 (Minutes): Adjusted projected minutes for {min_adj_count} players")
-        else:
-            df['ml_min_adj'] = 1.0
-    else:
-        df['ml_min_adj'] = 1.0
-except Exception as e:
-    df['ml_min_adj'] = 1.0
+    _out_keys |= {nba_player_name_key(n) for (n,) in conn.execute(
+        "SELECT player_name FROM manual_injuries WHERE status = 'OUT'")}
+except sqlite3.OperationalError:
+    pass
+_modelled = project_minutes(df, _season_logs, _out_keys, get_eastern_date_str())
+df["projected_min"] = _modelled.fillna(df["projected_min"].clip(upper=NO_HISTORY_CAP))
+df["ml_min_adj"] = 1.0
+print(f"Minutes model: {int(_modelled.notna().sum())} from game history, "
+      f"{int(_modelled.isna().sum())} without a game yet, {len(_out_keys)} players Out league-wide")
 
 try:
     from rest_features import compute_team_rest, is_star_baseline

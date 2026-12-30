@@ -99,6 +99,7 @@ SOURCE_CODE_FILES = [
     "data/nba_20261229.json.gz",
     "data/nba_archetype_additions.json",
     "utils/injury_status.py",
+    "utils/minutes_model.py",
     "utils/archetype_fallback.py",
     "migrations/protect_nba_feeds.sql",
     "tests/test_nba_snapshot.py",
