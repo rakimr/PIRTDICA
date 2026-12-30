@@ -175,15 +175,12 @@ def generate_house_lineup(force=False, exclude_teams=None):
             db.close()
             return
         
-        QUESTIONABLE_PENALTY = 0.90
         DOUBTFUL_PENALTY = 0.75
         
         def apply_injury_penalty(row):
             norm = row['_norm_name']
             if norm in doubtful_players:
                 return row['proj_fp'] * DOUBTFUL_PENALTY
-            elif norm in questionable_players:
-                return row['proj_fp'] * QUESTIONABLE_PENALTY
             return row['proj_fp']
         
         players_df['score'] = players_df.apply(apply_injury_penalty, axis=1)
@@ -191,7 +188,7 @@ def generate_house_lineup(force=False, exclude_teams=None):
         q_count = sum(1 for n in players_df['_norm_name'] if n in questionable_players)
         d_count = sum(1 for n in players_df['_norm_name'] if n in doubtful_players)
         if q_count > 0 or d_count > 0:
-            print(f"Applied injury penalties: {q_count} Questionable (-10%), {d_count} Doubtful (-25%)")
+            print(f"Applied injury penalties: {q_count} Questionable (already in projection), {d_count} Doubtful (-25%)")
     except Exception as e:
         print(f"Warning: Could not apply injury penalties: {e}")
         players_df['score'] = players_df['proj_fp']

@@ -10,11 +10,12 @@ import sqlite3
 import time
 import sys
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from utils.nba_api_helpers import nba_api_call_with_retry
 from utils.nba_season import nba_api_season
+from utils.timezone import get_eastern_now
 from utils.player_name_key import nba_player_name_key
 from utils.player_rows import collapse_player_alias_rows
 
@@ -40,18 +41,56 @@ def calc_fanduel_fp(row):
     return pts + (reb * 1.2) + (ast * 1.5) + (stl * 3) + (blk * 3) - tov
 
 
+def _last_saved_date(season_start):
+    conn = sqlite3.connect('dfs_nba.db')
+    try:
+        return conn.execute(
+            "SELECT MAX(substr(game_date, 1, 10)) FROM player_game_logs WHERE game_date >= ?",
+            (season_start,)).fetchone()[0]
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        conn.close()
+
+
+def _already_current(last_saved):
+    """True when last night is saved and was read after it finished (1 AM ET)."""
+    if not last_saved or last_saved < (get_eastern_now() - timedelta(days=1)).strftime("%Y-%m-%d"):
+        return False
+    final_after = (datetime.strptime(last_saved, "%Y-%m-%d") + timedelta(days=1, hours=6)).isoformat()
+    conn = sqlite3.connect('dfs_nba.db')
+    try:
+        first_read = conn.execute(
+            "SELECT MIN(scraped_at) FROM player_game_logs WHERE substr(game_date, 1, 10) = ?",
+            (last_saved,)).fetchone()[0]
+    finally:
+        conn.close()
+    return bool(first_read) and first_read >= final_after
+
+
 def scrape_gamelogs():
-    print("Fetching all player game logs from NBA.com (Regular Season + Playoffs)...")
     season = nba_api_season()
-    print(f"  Season: {season}")
+    season_start = f"{season[:4]}-10-01"
+    last_saved = _last_saved_date(season_start)
+    if _already_current(last_saved):
+        print(f"Game logs already saved through {last_saved}; nothing to request.")
+        return None
+    # NBA.com takes MM/DD/YYYY. The last saved date is re-read so late games
+    # from that night are not lost; earlier dates are never requested again.
+    date_from = datetime.strptime(last_saved, "%Y-%m-%d").strftime("%m/%d/%Y") if last_saved else ""
+    print(f"Fetching NBA.com game logs for {season} from {last_saved or 'the season start'}...")
 
     df_reg = nba_api_call_with_retry(
         leaguegamelog.LeagueGameLog,
         "regular season game logs",
         season=season,
         player_or_team_abbreviation='P',
-        season_type_all_star='Regular Season'
+        season_type_all_star='Regular Season',
+        date_from_nullable=date_from
     )
+    if df_reg is not None and len(df_reg) == 0:
+        print("  No new games since the last saved date.")
+        return None
     if df_reg is not None and len(df_reg) > 0:
         df_reg = df_reg.copy()
         df_reg['season_type'] = 'REGULAR'
@@ -64,8 +103,9 @@ def scrape_gamelogs():
         "playoffs game logs",
         season=season,
         player_or_team_abbreviation='P',
-        season_type_all_star='Playoffs'
-    )
+        season_type_all_star='Playoffs',
+        date_from_nullable=date_from
+    ) if datetime.now().month in (4, 5, 6) else None
     if df_po is not None and len(df_po) > 0:
         df_po = df_po.copy()
         df_po['season_type'] = 'PLAYOFF'
@@ -78,8 +118,9 @@ def scrape_gamelogs():
         "play-in game logs",
         season=season,
         player_or_team_abbreviation='P',
-        season_type_all_star='PlayIn'
-    )
+        season_type_all_star='PlayIn',
+        date_from_nullable=date_from
+    ) if datetime.now().month in (4, 5, 6) else None
     if df_pi is not None and len(df_pi) > 0:
         df_pi = df_pi.copy()
         df_pi['season_type'] = 'PLAYOFF'
@@ -126,59 +167,8 @@ def scrape_gamelogs():
     print(f"After filtering DNPs: {len(df)} entries")
     
     df['FP'] = df.apply(calc_fanduel_fp, axis=1)
-    df['FPPM'] = df['FP'] / df['MIN']
-    
-    stats = df.groupby('PLAYER_NAME').agg(
-        games_played=('MIN', 'count'),
-        avg_min=('MIN', 'mean'),
-        min_sd=('MIN', 'std'),
-        avg_fp=('FP', 'mean'),
-        fp_sd=('FP', 'std'),
-        avg_fppm=('FPPM', 'mean'),
-        fppm_sd=('FPPM', 'std'),
-        max_fp=('FP', 'max'),
-        min_fp=('FP', 'min')
-    ).reset_index()
-    
-    stats = stats.rename(columns={'PLAYER_NAME': 'player_name'})
-    stats['min_sd'] = stats['min_sd'].fillna(10.0).round(2)
-    stats['avg_min'] = stats['avg_min'].round(2)
-    stats['fp_sd'] = stats['fp_sd'].fillna(15.0).round(2)
-    stats['avg_fp'] = stats['avg_fp'].round(2)
-    stats['avg_fppm'] = stats['avg_fppm'].round(3)
-    stats['fppm_sd'] = stats['fppm_sd'].fillna(0.5).round(3)
-    stats['max_fp'] = stats['max_fp'].round(1)
-    stats['min_fp'] = stats['min_fp'].round(1)
-    
-    max_games = 50
-    def calc_omega(row):
-        gp = min(row['games_played'] / max_games, 1.0)
-        sd = row['min_sd']
-        sd_factor = max(0, min(1, 1 - (sd - 3) / 7))
-        return round(max(0.10, min(0.90, (gp * 0.5) + (sd_factor * 0.5))), 3)
-    
-    stats['omega'] = stats.apply(calc_omega, axis=1)
-    stats['scraped_at'] = datetime.now().isoformat()
-    
+
     conn = sqlite3.connect('dfs_nba.db')
-
-    try:
-        existing_vol = pd.read_sql("SELECT * FROM player_volatility", conn)
-    except Exception:
-        existing_vol = pd.DataFrame()
-
-    if len(existing_vol) > 0:
-        new_players_vol = set(stats['player_name']) - set(existing_vol['player_name'])
-        updated_players_vol = set(stats['player_name']) & set(existing_vol['player_name'])
-        preserved_players_vol = set(existing_vol['player_name']) - set(stats['player_name'])
-        preserved_vol = existing_vol[existing_vol['player_name'].isin(preserved_players_vol)].copy()
-        merged_vol = pd.concat([stats, preserved_vol], ignore_index=True)
-        print(f"\n[player_volatility] Upsert: {len(updated_players_vol)} updated, {len(new_players_vol)} new, {len(preserved_players_vol)} preserved")
-    else:
-        merged_vol = stats
-        print(f"\n[player_volatility] Fresh insert: {len(stats)} players")
-
-    merged_vol.to_sql('player_volatility', conn, if_exists='replace', index=False)
 
     log_cols = ['PLAYER_NAME', 'GAME_DATE', 'MATCHUP', 'MIN', 'PTS', 'REB', 'AST', 'STL', 'BLK', 'TOV', 'FP']
     rename_map = {
@@ -297,6 +287,60 @@ def scrape_gamelogs():
             merged_logs.loc[missing, 'season_type'] = merged_logs.loc[missing, 'game_date'].apply(classify_game_date)
 
     merged_logs.to_sql('player_game_logs', conn, if_exists='replace', index=False)
+
+    season_logs = merged_logs[(merged_logs['game_date'] >= season_start) & (merged_logs['min'] > 0)]
+    df = season_logs.rename(columns={'player_name': 'PLAYER_NAME', 'min': 'MIN', 'fp': 'FP'}).copy()
+    df['FPPM'] = df['FP'] / df['MIN']
+    stats = df.groupby('PLAYER_NAME').agg(
+        games_played=('MIN', 'count'),
+        avg_min=('MIN', 'mean'),
+        min_sd=('MIN', 'std'),
+        avg_fp=('FP', 'mean'),
+        fp_sd=('FP', 'std'),
+        avg_fppm=('FPPM', 'mean'),
+        fppm_sd=('FPPM', 'std'),
+        max_fp=('FP', 'max'),
+        min_fp=('FP', 'min')
+    ).reset_index()
+    
+    stats = stats.rename(columns={'PLAYER_NAME': 'player_name'})
+    stats['min_sd'] = stats['min_sd'].fillna(10.0).round(2)
+    stats['avg_min'] = stats['avg_min'].round(2)
+    stats['fp_sd'] = stats['fp_sd'].fillna(15.0).round(2)
+    stats['avg_fp'] = stats['avg_fp'].round(2)
+    stats['avg_fppm'] = stats['avg_fppm'].round(3)
+    stats['fppm_sd'] = stats['fppm_sd'].fillna(0.5).round(3)
+    stats['max_fp'] = stats['max_fp'].round(1)
+    stats['min_fp'] = stats['min_fp'].round(1)
+    
+    max_games = 50
+    def calc_omega(row):
+        gp = min(row['games_played'] / max_games, 1.0)
+        sd = row['min_sd']
+        sd_factor = max(0, min(1, 1 - (sd - 3) / 7))
+        return round(max(0.10, min(0.90, (gp * 0.5) + (sd_factor * 0.5))), 3)
+    
+    stats['omega'] = stats.apply(calc_omega, axis=1)
+    stats['scraped_at'] = datetime.now().isoformat()
+    
+    try:
+        existing_vol = pd.read_sql("SELECT * FROM player_volatility", conn)
+    except Exception:
+        existing_vol = pd.DataFrame()
+
+    if len(existing_vol) > 0:
+        new_players_vol = set(stats['player_name']) - set(existing_vol['player_name'])
+        updated_players_vol = set(stats['player_name']) & set(existing_vol['player_name'])
+        preserved_players_vol = set(existing_vol['player_name']) - set(stats['player_name'])
+        preserved_vol = existing_vol[existing_vol['player_name'].isin(preserved_players_vol)].copy()
+        merged_vol = pd.concat([stats, preserved_vol], ignore_index=True)
+        print(f"\n[player_volatility] Upsert: {len(updated_players_vol)} updated, {len(new_players_vol)} new, {len(preserved_players_vol)} preserved")
+    else:
+        merged_vol = stats
+        print(f"\n[player_volatility] Fresh insert: {len(stats)} players")
+
+    merged_vol.to_sql('player_volatility', conn, if_exists='replace', index=False)
+
     try:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_pgl_player_phase_date "

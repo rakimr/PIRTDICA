@@ -1118,6 +1118,8 @@ def _build_projection_cache():
                     OR (alert_timestamp IS NULL AND scraped_at>=? AND scraped_at<?))""",
             conn, params=(get_eastern_date_str(), start_utc, end_utc))
         cache['injuries_out'] = set(df['player_name'].map(nba_player_name_key))
+        from utils.injury_status import players_with_status
+        cache['injuries_questionable'] = players_with_status(conn, 'QUESTIONABLE')
     except Exception:
         cache['injuries_out'] = set()
 
@@ -2800,6 +2802,11 @@ def get_prop_recommendations(players_df, dvp_df, per100_df, dva_df=None):
                     conf['confidence_reasons'].append(
                         'Historical stat/usage baseline; not current-season evidence')
                     conf['gate_failures']['historical_baseline'] = True
+                if nba_player_name_key(player_name) in data_cache.get('injuries_questionable', set()):
+                    conf['confidence'] = 'LOW'
+                    conf['confidence_reasons'].append('Questionable tonight')
+                    conf['gate_failures']['questionable'] = True
+                    conf['gate_fail_count'] = len(conf['gate_failures'])
 
                 blended_diff = (dvp_diff * dvp_blend) + (dva_diff * dva_blend) if dva_source else dvp_diff
 
@@ -3070,8 +3077,18 @@ def get_targeted_plays(players_df, stats_df, dvp_df):
     }
     
     targeted = []
+    out_players, questionable = set(), set()
+    try:
+        from utils.injury_status import players_with_status
+        with sqlite3.connect(get_db_path()) as injury_conn:
+            out_players = players_with_status(injury_conn, 'OUT')
+            questionable = players_with_status(injury_conn, 'QUESTIONABLE')
+    except sqlite3.OperationalError as e:
+        print(f"  Targeted plays: injury list unavailable ({e})")
     
     for _, player in merged.iterrows():
+        if player['norm_name'] in out_players:
+            continue
         opponent = player.get('opponent')
         position = player.get('true_position')
         
@@ -3113,6 +3130,7 @@ def get_targeted_plays(players_df, stats_df, dvp_df):
                     'extra_fp': round(extra_fp, 1),
                     'edge_pct': round(pct_above_avg, 1),
                     'recommendation': f"{opponent} gives up +{round(extra_fp, 1)} FP in {stat_name} to {position}s"
+                                      + (" (Questionable)" if player['norm_name'] in questionable else "")
                 })
     
     targeted_df = pd.DataFrame(targeted)

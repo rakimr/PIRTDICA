@@ -779,6 +779,17 @@ if not dva_stats.empty and 'archetype' in df.columns:
     print(f"DVA/DVS Integration: Blended DVS multiplier for {dva_applied} players ({int(DVP_BLEND*100)}/{int((1-DVP_BLEND)*100)} DVP/DVS, season {season_pct*100:.0f}% complete)")
     print(f"Ceiling Asymmetry: {ceil_boosted} players with boosted upside from favorable DVS matchups")
 
+# Questionable players keep their spot with a 10% haircut, applied once here.
+from utils.injury_status import players_with_status, QUESTIONABLE_PENALTY
+_q_keys = players_with_status(conn, "QUESTIONABLE")
+_q_mask = df["player_name"].map(nba_player_name_key).isin(_q_keys)
+for _col in ["proj_fp", "ceiling", "floor", "fp_range", "value_ratio"]:
+    if _col in df.columns:
+        df.loc[_q_mask, _col] = df.loc[_q_mask, _col] * QUESTIONABLE_PENALTY
+if "value_vs_tier" in df.columns:
+    df.loc[_q_mask, "value_vs_tier"] = (df.loc[_q_mask, "value_vs_tier"] + 1) * QUESTIONABLE_PENALTY - 1
+print(f"Questionable penalty (-10%) applied to {int(_q_mask.sum())} players")
+
 value_cols = []
 for col in ['tier', 'raw_fp_sd', 'tier_cv', 'tier_expected_sd', 'value_ratio', 'value_vs_tier', 'archetype']:
     if col in df.columns:
