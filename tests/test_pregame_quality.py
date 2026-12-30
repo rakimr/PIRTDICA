@@ -160,8 +160,8 @@ def test_analyst_abstention_does_not_force_model_picks(tmp_path, monkeypatch):
     assert calls[0][1]["clear_unlocked"] is True
 
 
-@pytest.mark.parametrize("blocked", [False, True])
-def test_pipeline_audits_fresh_inputs_before_projection_and_publish(tmp_path, monkeypatch, blocked):
+@pytest.mark.parametrize("blocked,wnba_failure", [(False,False), (True,False), (False,True)])
+def test_pipeline_audits_fresh_inputs_before_projection_and_publish(tmp_path, monkeypatch, blocked, wnba_failure):
     import run_pregame_refresh as runner
     from utils import pregame_quality
     monkeypatch.chdir(tmp_path)
@@ -175,7 +175,7 @@ def test_pipeline_audits_fresh_inputs_before_projection_and_publish(tmp_path, mo
     calls = []
     def step(script, description):
         calls.append(script)
-        return True
+        return not (wnba_failure and script.startswith("scrape_wnba_props.py"))
     def check():
         calls.append("AUDIT")
         return {"status": "blocked" if blocked else "fresh", "errors": ["stale"] if blocked else []}
@@ -190,4 +190,7 @@ def test_pipeline_audits_fresh_inputs_before_projection_and_publish(tmp_path, mo
     else:
         assert calls.index("AUDIT") < calls.index("detect_rotation_changes.py") < calls.index("generate_article.py")
         assert calls.index("generate_article.py") < calls.index("sync_to_postgres.py")
+    if wnba_failure:
+        assert calls.index("scrape_wnba_props.py --force") < calls.index("sync_to_postgres.py")
+        assert not set(calls).intersection({"build_wnba_projections.py", "build_wnba_slump_risk.py", "generate_wnba_article.py"})
     assert not (tmp_path / "pipeline.lock").exists()

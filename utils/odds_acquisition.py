@@ -6,7 +6,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from utils import timezone as clock
-from utils.odds_journal import Client, Stop, journal
+from utils.odds_journal import Client, Stop, Superseded, journal
 
 
 def tip(event):
@@ -128,6 +128,7 @@ def parse(data, event, books, markets, wnba):
 def collect(client, events, books, markets=None):
     kind = "props" if markets else "games"
     client.check_current(kind)
+    client.feeds.add(kind)
     wnba = client.sport == "basketball_wnba"
     db = client.db
     identity = (client.window, client.sport, kind)
@@ -144,7 +145,8 @@ def collect(client, events, books, markets=None):
                 e["home_team"],
                 e["away_team"],
             ):
-                raise Stop("rescheduled game; wait for fresh window")
+                print(f"[odds] {kind} {key}: rescheduled; not reusing previous quote")
+                continue
             output[key] = (json.loads(row["payload"]), row["at"])
         else:
             missing.append(key)
@@ -167,7 +169,17 @@ def collect(client, events, books, markets=None):
                 .strftime("%Y-%m-%dT%H:%M:%SZ"),
             )
         deadline = min(tip(events[key]) for key in ids)
-        data, rid = client.request(kind, ids, params, deadline)
+        try:
+            data, rid = client.request(kind, ids, params, deadline)
+        except Superseded:
+            raise
+        except Stop as exc:
+            print(f"[odds] {kind} {','.join(ids)}: {exc}")
+            # Timeouts and uncertain charges are event-specific. A quota,
+            # credential or sustained rate-limit stop applies to the feed.
+            if str(exc) in {"quota", "credentials", "throttled"}:
+                break
+            continue
         at = clock.get_eastern_now()
         # Commit valid events even when the provider omits a different game.
         db.execute("BEGIN")
@@ -202,8 +214,11 @@ def collect(client, events, books, markets=None):
                 ("partial" if any(k in output for k in ids) else "invalid", rid),
             )
         db.commit()
-    if len(output) != len(events):
-        raise Stop("incomplete " + kind + "; preserved previous snapshot")
+    failed = sorted(events.keys() - output.keys())
+    if failed:
+        print(f"[odds] incomplete {kind}: {','.join(failed)}; previous rows retained")
+        if not output:
+            raise Stop(f"no usable {kind} responses")
     return output
 
 
@@ -234,8 +249,8 @@ def save_props(db, day, events, quotes, wnba=False):
         "UPDATE prop_availability SET state='removed' WHERE sport=? AND day=? AND tip>?",
         (sport, day, clock.get_eastern_now().isoformat()),
     )
-    for key, (lines, at) in quotes.items():
-        e = events[key]
+    for key, e in events.items():
+        lines, at = quotes.get(key, (None, None))
         db.execute(
             "INSERT OR REPLACE INTO prop_availability VALUES (?,?,?,?,?,?)",
             (
@@ -244,7 +259,7 @@ def save_props(db, day, events, quotes, wnba=False):
                 e["home_team"],
                 e["away_team"],
                 tip(e).isoformat(),
-                "offered" if lines else "no_market",
+                "failed" if lines is None else ("offered" if lines else "no_market"),
             ),
         )
         if not lines:
@@ -270,13 +285,25 @@ def save_props(db, day, events, quotes, wnba=False):
             )
 
 
-def run(sport, promote):
+def run(sport, promote, *, kind="games"):
     try:
         with journal() as db:
             client = Client(db, sport)
+            client.feeds = set()
+            client.check_current(kind)
             events = schedule(client)
             promote(client, events)
+            # Only a completed local write, never a mere HTTP attempt,
+            # authorizes a competing worker to continue with newer prices.
+            db.execute("BEGIN")
+            db.executemany(
+                "INSERT OR REPLACE INTO promoted VALUES (?,?,?)",
+                [(sport, kind, client.window) for kind in client.feeds],
+            )
+            db.commit()
             print(f"{sport}: {len(events)} upcoming games for {client.day}")
+    except Superseded:
+        print("[odds] Keeping newer published snapshot; continuing downstream work.")
     except Stop as exc:
         print(f"[odds] stopped: {exc}")
         raise SystemExit(1) from None

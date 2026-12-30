@@ -87,7 +87,7 @@ ON player_props_history (game_date, player_name, stat, bookmaker, scraped_at)
         ):
             print("Already collected today; use --force for a pregame check.")
             return
-    run(SPORT, promote)
+    run(SPORT, promote, kind="props")
 
 
 if __name__ == "__main__":

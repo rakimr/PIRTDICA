@@ -17,6 +17,10 @@ class Stop(Exception):
     """A sanitized reason, safe for pipeline logs."""
 
 
+class Superseded(Stop):
+    """A newer opportunity has already published this feed."""
+
+
 def window_env(workflow, target):
     return {
         "ODDS_WORKFLOW": workflow,
@@ -36,6 +40,7 @@ def journal():
             CREATE TABLE IF NOT EXISTS usage(id INTEGER PRIMARY KEY, at TEXT, workflow TEXT, window TEXT, sport TEXT,
             kind TEXT, event TEXT, status INTEGER, result TEXT, code TEXT, ms INTEGER, last INTEGER, used INTEGER, remaining INTEGER, gap INTEGER);
             CREATE INDEX IF NOT EXISTS attempt ON usage(window,sport,kind);
+            CREATE TABLE IF NOT EXISTS promoted(sport TEXT, kind TEXT, window TEXT, PRIMARY KEY(sport,kind));
             CREATE TABLE IF NOT EXISTS blocked(reason TEXT, used INTEGER, remaining INTEGER);
             CREATE TABLE IF NOT EXISTS quotes(window TEXT, sport TEXT, kind TEXT, event TEXT, tip TEXT, home TEXT, away TEXT, at TEXT, payload TEXT,
             PRIMARY KEY(window,sport,kind,event));
@@ -78,10 +83,15 @@ class Client:
 
     def check_current(self, kind):
         if self.db.execute(
+            "SELECT 1 FROM promoted WHERE sport=? AND kind=? AND window>?",
+            (self.sport, kind, self.window),
+        ).fetchone():
+            raise Superseded("newer snapshot already published")
+        if self.db.execute(
             "SELECT 1 FROM usage WHERE sport=? AND kind=? AND window>? LIMIT 1",
             (self.sport, kind, self.window),
         ).fetchone():
-            raise Stop("superseded window")
+            raise Stop("newer purchase attempted but no newer publication verified")
 
     def check(self, kind):
         if kind != "events":
@@ -101,6 +111,7 @@ class Client:
         }[kind]
         identity = (self.window, self.sport, kind)
         attempts = 0
+        throttled = False
         if paid:
             for row in self.db.execute(
                 "SELECT * FROM usage WHERE window=? AND sport=? AND kind=?", identity
@@ -121,6 +132,7 @@ class Client:
                 if row["result"] == "rejected":
                     raise Stop("rejected request; wait for next window")
                 if row["result"] in ("throttled", "server"):
+                    throttled = row["result"] == "throttled"
                     if row["last"] != 0:
                         raise Stop("unknown charge; no replay")
                     attempts += 1
@@ -240,6 +252,7 @@ class Client:
             if result == "success":
                 return body, rid
             attempts += 1
+            throttled = result == "throttled"
             if remaining == 0:
                 raise Stop("quota")
             if result not in ("server", "throttled", "network", "timeout") or (
@@ -248,4 +261,4 @@ class Client:
                 raise Stop(result)
             if attempts < 3:
                 time.sleep(2**attempts)
-        raise Stop("transient retry limit")
+        raise Stop("throttled" if throttled else "transient retry limit")

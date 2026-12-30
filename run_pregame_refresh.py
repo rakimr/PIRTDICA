@@ -174,7 +174,10 @@ def main():
         has_nba = True
         has_prices = True
         report = None
+        wnba_failed = False
         for script, description in steps:
+            if wnba_failed and 'wnba' in script:
+                continue
             if not has_nba and "wnba" not in script and script != "sync_to_postgres.py":
                 continue
             if script == "detect_rotation_changes.py":
@@ -189,7 +192,15 @@ def main():
                 if report["errors"]:
                     print("Critical sources incomplete; preserving published analysis.")
                     return 1
-            if run_script(script, description):
+            # A slow WNBA provider must leave room to sync a ready NBA article.
+            deadline = RUN_DEADLINE
+            if has_nba and 'wnba' in script:
+                RUN_DEADLINE -= 120
+            try:
+                succeeded = run_script(script, description)
+            finally:
+                RUN_DEADLINE = deadline
+            if succeeded:
                 success_count += 1
                 if script == "scrape_game_odds.py":
                     import sqlite3
@@ -201,6 +212,10 @@ def main():
                             has_nba = db.execute("SELECT COUNT(*) FROM game_odds").fetchone()[0] > 0
             else:
                 fail_count += 1
+                if 'wnba' in script:
+                    wnba_failed = True
+                    print(f"WNBA stopped at {script}; retaining prior WNBA results and continuing sync.")
+                    continue
                 # RotoGrinders has an independent ESPN backup. Everything else
                 # on the publication path must succeed before downstream writes.
                 if script != "scrape_injury_alerts.py":
@@ -224,6 +239,8 @@ def main():
         # fallback if the deadline is too close.
         tail_changed = False
         for script, description in REFRESH_SCRIPTS:
+            if wnba_failed and 'wnba' in script:
+                continue
             if script not in deferred or (not has_nba and "wnba" not in script):
                 continue
             if RUN_DEADLINE - time.monotonic() < 180:

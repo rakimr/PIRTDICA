@@ -163,16 +163,18 @@ def test_partial_preserves_active_and_retries_only_missing(api):
         "bulk:a,b": [answer([quote(api.events[0])], last=2)],
         "b": [answer({"error_code": "OUT_OF_USAGE_CREDITS"}, 401, remaining=2)],
     }
-    with pytest.raises(SystemExit):
-        bulk()
+    old = dict(rows("select home_team,scraped_at from game_odds"))
     bulk()
-    before = rows("select * from player_props")
-    with pytest.raises(SystemExit):
-        props.main()
-    assert rows("select * from player_props") == before
+    current = dict(rows("select home_team,scraped_at from game_odds"))
+    assert current["CLE"] != old["CLE"] and current["BOS"] == old["BOS"]
+    bulk()
+    before = dict(rows("select home_team,scraped_at from player_props"))
+    props.main()
+    after = dict(rows("select home_team,scraped_at from player_props"))
+    assert after["CLE"] != before["CLE"] and after["BOS"] == before["BOS"]
+    assert rows("select home from prop_availability where state='failed'") == [("BOS",)]
     api.remaining = 2
-    with pytest.raises(SystemExit):
-        props.main()
+    props.main()
     api.remaining = 500
     props.main()
     assert api.paid == ["bulk:a,b", "bulk:b", "a", "b", "b"]
@@ -183,6 +185,7 @@ def test_partial_preserves_active_and_retries_only_missing(api):
     "status,why", [(401, "credentials"), (429, "throttled"), (503, "server")]
 )
 def test_provider_rejections(api, status, why, capsys):
+    api.events = api.events[:1]
     api.failures = {
         "a": [
             answer(
@@ -206,8 +209,8 @@ def test_provider_rejections(api, status, why, capsys):
 def test_unknown_charge_not_replayed(api, capsys):
     api.failures = {"b": [requests.Timeout("never-display-this")]}
     for _ in range(2):
-        with pytest.raises(SystemExit):
-            props.main()
+        props.main()
+        assert rows("select home_team from player_props") == [("CLE",)]
     assert api.paid == ["a", "b"]
     assert rows("select result,last,gap from usage where event='b'", True) == [
         ("timeout", None, None)
@@ -218,8 +221,8 @@ def test_unknown_charge_not_replayed(api, capsys):
 def test_last_credit_stops_and_free_probe_recovers(api):
     api.remaining = 1
     for _ in range(2):
-        with pytest.raises(SystemExit):
-            props.main()
+        props.main()
+        assert rows("select home_team from player_props") == [("CLE",)]
     assert api.paid == ["a"]
     api.remaining = 100
     api.used = 0
@@ -283,8 +286,14 @@ def test_remote_usage_gap_and_superseded_window(api, monkeypatch):
     props.main()
     assert rows("select gap from usage where gap>0", True) == [(7,)]
     monkeypatch.setenv("ODDS_WINDOW", old.isoformat())
-    with pytest.raises(SystemExit):
-        props.main()
+    current = rows("select * from player_props")
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda *a, **kw: pytest.fail("superseded worker called provider"),
+    )
+    props.main()
+    assert rows("select * from player_props") == current
     assert api.paid == ["a", "b"] * 2
 
 
@@ -344,9 +353,9 @@ def test_retry_may_not_cross_tip(api, monkeypatch):
         "utils.odds_journal.time.sleep",
         lambda _: setattr(api, "now", api.now.replace(hour=19)),
     )
-    with pytest.raises(SystemExit):
-        props.main()
-    assert api.paid == ["a"]
+    props.main()
+    assert api.paid == ["a", "b"]
+    assert rows("select home_team from player_props") == [("BOS",)]
 
 
 def test_uncharged_throttle_recovers(api):
@@ -379,10 +388,9 @@ def test_killed_worker_does_not_replay_a_pending_purchase(api, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         props.main()
     monkeypatch.setattr(requests, "get", original)
-    with pytest.raises(SystemExit):
-        props.main()
-    assert rows("select result from usage where kind='props'", True) == [("unknown",)]
-    assert not api.paid
+    props.main()
+    assert rows("select result from usage where event='a'", True) == [("unknown",)]
+    assert api.paid == ["b"]
 
 
 def test_nine_game_replay(api):
@@ -514,3 +522,27 @@ def test_unposted_prop_is_not_a_current_candidate(api, monkeypatch):
     props.main()
     assert len(rows("SELECT * FROM player_props")) == 2
     assert len(player_value._load_book_props()) == 1
+
+
+@pytest.mark.parametrize(
+    "failure", [requests.Timeout("unknown charge"), answer({}, 503)]
+)
+def test_middle_failure_only_excludes_that_event(api, failure):
+    api.events.append(event("c", 23, "MIA", "LAL"))
+    api.failures = {"b": [failure] * 3}
+    props.main()
+    assert rows("select home_team from player_props order by home_team") == [
+        ("CLE",),
+        ("MIA",),
+    ]
+    assert rows("select home from prop_availability where state='failed'") == [("BOS",)]
+    assert api.paid.count("a") == api.paid.count("c") == 1
+
+
+def test_wnba_timeout_publishes_other_event(api):
+    api.failures = {"a": [requests.Timeout()]}
+    wnba.main()
+    assert rows("select home_team from wnba_props") == [("BOS",)]
+    assert rows(
+        "select home from prop_availability where state='failed' and sport='wnba'"
+    ) == [("CLE",)]
