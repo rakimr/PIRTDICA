@@ -372,22 +372,8 @@ df = df.merge(
     validate="one_to_one",
 )
 
-def get_dvp_weight(row):
-    if pd.isna(row["opponent"]) or pd.isna(row["true_position"]):
-        return 1.0
-    
-    match = dvp[(dvp["team"] == row["opponent"]) & (dvp["position"] == row["true_position"])]
-    if match.empty:
-        return 1.0
-    
-    return match.iloc[0]["dvp_score"]
-
-df["dvp_raw"] = df.apply(get_dvp_weight, axis=1)
-
-dvp_mean = df["dvp_raw"].mean()
-dvp_std = df["dvp_raw"].std()
-df["dvp_weight"] = 1 + ((df["dvp_raw"] - dvp_mean) / dvp_std) * 0.10
-df["dvp_weight"] = df["dvp_weight"].clip(0.85, 1.15)
+from utils.dvp_weight import dvp_weights
+df["dvp_weight"] = dvp_weights(df, dvp)
 
 LEAGUE_AVG_FOULS_PG = 40.3
 
