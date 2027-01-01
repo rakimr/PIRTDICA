@@ -8,6 +8,7 @@ from utils.current_nba_teams import (
     apply_current_player_teams as _apply_current_player_teams,
     build_current_player_team_map,
 )
+from utils.player_name_key import nba_player_name_key
 
 
 _CURRENT_TEAM_CACHE_SECONDS = 60
@@ -211,13 +212,32 @@ def latest_recommendation_slate(frame):
 def get_targeted_plays():
     if use_postgres():
         frame = _pg_query("SELECT * FROM targeted_plays_live")
-        if not frame.empty:
-            return apply_current_player_teams(frame, clear_unmatched=True)
-    if os.path.exists("targeted_plays.csv"):
-        return apply_current_player_teams(
-            pd.read_csv("targeted_plays.csv"), clear_unmatched=True
-        )
-    return pd.DataFrame()
+    else:
+        frame = pd.DataFrame()
+    if frame.empty and os.path.exists("targeted_plays.csv"):
+        frame = pd.read_csv("targeted_plays.csv")
+    if frame.empty:
+        return pd.DataFrame()
+
+    # This table is a saved batch, so filter it against today's injury feed
+    # every time it is served. If we cannot verify current designations, fail
+    # closed rather than showing a possibly-out player as an active target.
+    try:
+        injuries = get_injury_alerts(strict=True)
+    except Exception as exc:
+        print(f"Targeted plays hidden: could not verify current injuries ({exc})")
+        return frame.iloc[0:0].copy()
+
+    out_keys = {
+        nba_player_name_key(row.player_name)
+        for row in injuries.itertuples()
+        if str(row.status).strip().upper() == "OUT"
+    } if not injuries.empty else set()
+    if out_keys and "player_name" in frame.columns:
+        frame = frame[
+            ~frame["player_name"].map(nba_player_name_key).isin(out_keys)
+        ].copy()
+    return apply_current_player_teams(frame, clear_unmatched=True)
 
 
 def _sqlite_query(query, params=None):
@@ -340,38 +360,48 @@ def get_player_salaries():
     return df.drop(columns=["scraped_at"], errors="ignore")
 
 
-def get_injury_alerts():
+def get_injury_alerts(strict=False):
     from utils.timezone import get_eastern_date_str, get_eastern_day_utc_bounds
     today_prefix = get_eastern_date_str() + "%"
     day_start_utc, day_end_utc = get_eastern_day_utc_bounds()
-    if use_postgres():
-        return _pg_query(
-            """SELECT player_name, status FROM injury_alerts_live
+    query = """SELECT player_name, status FROM injury_alerts_live
                WHERE status IN ('OUT', 'QUESTIONABLE', 'PROBABLE', 'DOUBTFUL', 'GTD')
                AND ((alert_timestamp IS NOT NULL AND alert_timestamp LIKE :today)
                     OR (alert_timestamp IS NULL
                         AND scraped_at >= :day_start_utc
-                        AND scraped_at < :day_end_utc))""",
-            {
-                "today": today_prefix,
-                "day_start_utc": day_start_utc,
-                "day_end_utc": day_end_utc,
-            }
+                        AND scraped_at < :day_end_utc))"""
+    params = {
+        "today": today_prefix,
+        "day_start_utc": day_start_utc,
+        "day_end_utc": day_end_utc,
+    }
+    if use_postgres():
+        if strict:
+            with engine.connect() as conn:
+                result = conn.execute(text(query), params)
+                rows = result.fetchall()
+                return pd.DataFrame(rows, columns=result.keys())
+        return _pg_query(
+            query,
+            params,
         )
     try:
         import sqlite3
         conn = sqlite3.connect("dfs_nba.db")
-        df = pd.read_sql_query(
-            """SELECT player_name, status FROM injury_alerts
-               WHERE status IN ('OUT', 'QUESTIONABLE', 'PROBABLE', 'DOUBTFUL', 'GTD')
-               AND ((alert_timestamp IS NOT NULL AND alert_timestamp LIKE ?)
-                    OR (alert_timestamp IS NULL
-                        AND scraped_at >= ? AND scraped_at < ?))""",
-            conn, params=(today_prefix, day_start_utc, day_end_utc)
-        )
-        conn.close()
-        return df
+        try:
+            return pd.read_sql_query(
+                """SELECT player_name, status FROM injury_alerts
+                   WHERE status IN ('OUT', 'QUESTIONABLE', 'PROBABLE', 'DOUBTFUL', 'GTD')
+                   AND ((alert_timestamp IS NOT NULL AND alert_timestamp LIKE ?)
+                        OR (alert_timestamp IS NULL
+                            AND scraped_at >= ? AND scraped_at < ?))""",
+                conn, params=(today_prefix, day_start_utc, day_end_utc)
+            )
+        finally:
+            conn.close()
     except Exception:
+        if strict:
+            raise
         return pd.DataFrame(columns=["player_name", "status"])
 
 

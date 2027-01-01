@@ -101,6 +101,7 @@ SOURCE_CODE_FILES = [
     "utils/injury_status.py",
     "utils/minutes_model.py",
     "utils/dvp_weight.py",
+    "tests/test_targeted_plays_live_injury_filter.py",
     "utils/archetype_fallback.py",
     "migrations/protect_nba_feeds.sql",
     "tests/test_nba_snapshot.py",
